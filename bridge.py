@@ -2,14 +2,15 @@
 
 Env vars (never hard-code them):
   WHATSAPP_AGENT_TOKEN  API key from WhatsApp > Settings > Agents > Malik > Chat info > API key
-  ANTHROPIC_API_KEY     your Anthropic API key
+  ANTHROPIC_API_KEY     (optional) Console API key. If unset, replies come from the
+                        official `claude` CLI using your own signed-in subscription.
 Optional: CLAUDE_MODEL (default claude-sonnet-5-5)
 """
 import os
+import subprocess
 import sys
 import time
 
-import anthropic
 import requests
 
 BASE = "https://api.whatsapp.com/agent/v1"
@@ -22,7 +23,10 @@ SYSTEM = (
     "Never ask the user for passwords or sensitive data: this chat is not end-to-end encrypted."
 )
 
-claude = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+USE_API = bool(os.environ.get("ANTHROPIC_API_KEY"))
+if USE_API:
+    import anthropic
+    claude = anthropic.Anthropic()
 history = {}  # sender id -> list of {"role", "content"}; in memory only
 
 
@@ -57,8 +61,21 @@ def ask_claude(sender, text):
     h = history.setdefault(sender, [])
     h.append({"role": "user", "content": text})
     del h[:-20]  # keep last 20 turns
-    resp = claude.messages.create(model=MODEL, max_tokens=1000, system=SYSTEM, messages=h)
-    out = "".join(b.text for b in resp.content if b.type == "text")
+    if USE_API:
+        resp = claude.messages.create(model=MODEL, max_tokens=1000, system=SYSTEM, messages=h)
+        out = "".join(b.text for b in resp.content if b.type == "text")
+    else:
+        # Official, unmodified Claude Code binary, signed in as you.
+        # --tools "" = NO tools: a WhatsApp message must never run commands on this Mac.
+        convo = "\n".join(f"{'User' if t['role'] == 'user' else 'Malik'}: {t['content']}" for t in h)
+        r = subprocess.run(
+            ["claude", "-p", "--tools", "", "--system-prompt", SYSTEM,
+             "--no-session-persistence", "--disable-slash-commands"],
+            input=convo + "\nMalik:", capture_output=True, text=True, timeout=120,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[:300])
+        out = r.stdout.strip()
     h.append({"role": "assistant", "content": out})
     return out
 
