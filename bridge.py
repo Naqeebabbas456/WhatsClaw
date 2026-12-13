@@ -1,4 +1,4 @@
-"""Bridge: WhatsApp personal agent ("Malik") <-> Claude.
+"""WhatsClaw: bridge between a WhatsApp personal agent and Claude.
 
 Env vars (never hard-code them):
   WHATSAPP_AGENT_TOKEN  API key from WhatsApp > Settings > Agents > Malik > Chat info > API key

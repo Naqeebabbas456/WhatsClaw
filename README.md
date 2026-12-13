@@ -1,10 +1,12 @@
-# malik-bridge
+# WhatsClaw
 
 Chat with Claude from your **personal WhatsApp** using WhatsApp's third-party
 Agents feature (Settings > Agents). A small Python script long-polls the
 WhatsApp Agent Platform API and answers each message with Claude.
 
 > Unofficial community project. Not affiliated with or endorsed by Meta or Anthropic.
+> WhatsApp is a trademark of Meta Platforms, Inc. Claude is a trademark of Anthropic, PBC.
+> The name "WhatsClaw" is just a nickname for this bridge.
 
 ## Features
 - Replies to text messages sent to your agent, with read receipt + typing indicator.
