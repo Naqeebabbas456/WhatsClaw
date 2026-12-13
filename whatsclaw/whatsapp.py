@@ -1,0 +1,57 @@
+"""Thin client for the WhatsApp Agent Platform API (personal agents)."""
+import sys
+import time
+
+import requests
+
+BASE = "https://api.whatsapp.com/agent/v1"
+MAX_TEXT = 4000  # API limit is 4096 characters per text message
+
+
+class AgentClient:
+    def __init__(self, token, base=BASE, session=None):
+        self.base = base
+        self.http = session or requests.Session()
+        self.http.headers["Authorization"] = f"Bearer {token}"
+
+    def poll(self, offset=None, limit=50, timeout=25):
+        """Long-poll for updates. Returns the JSON dict, or None on an empty (204) poll."""
+        params = {"limit": limit, "timeout": timeout}
+        if offset is not None:
+            params["offset"] = offset
+        r = self.http.get(f"{self.base}/updates", params=params, timeout=timeout + 35)
+        if r.status_code == 204:
+            return None
+        if r.status_code == 429:
+            time.sleep(15)
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    def send_text(self, to, text):
+        # Limits: 12 sends/min, no concurrent sends to one recipient.
+        for i in range(0, max(len(text), 1), MAX_TEXT):
+            r = self.http.post(
+                f"{self.base}/messages",
+                json={"messaging_product": "whatsapp", "to": to, "type": "text",
+                      "text": {"body": text[i:i + MAX_TEXT]}},
+                timeout=60,
+            )
+            if r.status_code == 429:
+                time.sleep(10)
+            elif not r.ok:
+                print("send failed", r.status_code, r.text, file=sys.stderr)
+            time.sleep(1)
+
+    def mark_read(self, message_id, typing=True):
+        body = {"messaging_product": "whatsapp", "status": "read", "message_id": message_id}
+        if typing:
+            body["typing_indicator"] = {"type": "text"}
+        self.http.post(f"{self.base}/statuses", json=body, timeout=30)
+
+
+def iter_messages(update):
+    """Yield every inbound message dict from a poll response."""
+    for entry in update.get("entry", []):
+        for change in entry.get("changes", []):
+            yield from change.get("value", {}).get("messages", [])
