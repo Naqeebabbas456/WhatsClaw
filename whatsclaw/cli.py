@@ -23,7 +23,10 @@ def main():
     os.makedirs(home, exist_ok=True)
     default = "anthropic-api" if os.environ.get("ANTHROPIC_API_KEY") else "claude-cli"
     backend = make_backend(os.environ.get("WHATSCLAW_BACKEND", default), SYSTEM, home,
-                           model=os.environ.get("CLAUDE_MODEL"))
+                           model=os.environ.get("WHATSCLAW_MODEL") or os.environ.get("CLAUDE_MODEL"))
+    if backend.name == "codex-cli":
+        print("WARNING: Codex cannot disable its shell tool. It runs read-only but may be able to "
+              "read files your user can read. Use only with your own WhatsApp account.", file=sys.stderr)
     router = Router(SessionStore(os.path.join(home, "sessions.json")), backend)
     client = AgentClient(token)
     print(f"WhatsClaw running with backend: {backend.name} (data in {home}). Ctrl+C to stop.")

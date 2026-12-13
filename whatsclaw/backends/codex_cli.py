@@ -1,0 +1,63 @@
+import json
+import subprocess
+
+from .base import Backend, BackendError
+
+REPLY_TYPES = ("agent_message", "assistant_message")
+
+
+def parse_events(stdout):
+    """Parse `codex exec --json` JSONL output -> (thread_id, last_reply_text)."""
+    thread_id, reply = None, None
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue  # ignore any non-JSON noise
+        kind = ev.get("type")
+        if kind == "thread.started":
+            thread_id = ev.get("thread_id") or thread_id
+        elif kind == "item.completed":
+            item = ev.get("item") or {}
+            if item.get("type") in REPLY_TYPES and item.get("text"):
+                reply = item["text"]
+        elif kind == "turn.failed":
+            raise BackendError(str((ev.get("error") or {}).get("message", "codex turn failed"))[:300])
+        elif kind == "error":
+            raise BackendError(str(ev.get("message", "codex error"))[:300])
+    return thread_id, reply
+
+
+class CodexCLIBackend(Backend):
+    """OpenAI Codex CLI (`codex exec`), signed in with `codex login` or CODEX_API_KEY.
+
+    Codex cannot disable its shell tool, so it runs in a read-only sandbox. It may
+    still be able to READ files your user can read. Only use it for your own account.
+    """
+
+    name = "codex-cli"
+
+    def __init__(self, system, cwd, binary="codex", model=None, timeout=300):
+        self.system, self.cwd, self.binary = system, cwd, binary
+        self.model, self.timeout = model, timeout
+
+    def ask(self, text, session_id=None, label=None):
+        extra = ["-m", self.model] if self.model else []
+        if session_id:
+            cmd = [self.binary, "exec", "resume", session_id, "--json", "--skip-git-repo-check",
+                   "-c", 'sandbox_mode="read-only"', *extra, "-"]
+            prompt = text
+        else:
+            cmd = [self.binary, "exec", "--json", "--skip-git-repo-check",
+                   "--sandbox", "read-only", *extra, "-"]
+            # Codex has no system-prompt flag, so the persona rides on the first message.
+            prompt = f"{self.system}\nDo not run shell commands or read files; just answer.\n\nUser: {text}"
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
+                           timeout=self.timeout, cwd=self.cwd)
+        thread_id, reply = parse_events(r.stdout)
+        if r.returncode != 0 or reply is None:
+            raise BackendError((r.stderr or "codex returned no reply")[:300])
+        sid = session_id or thread_id
+        if not sid:
+            raise BackendError("codex did not report a thread id")
+        return reply.strip(), sid
