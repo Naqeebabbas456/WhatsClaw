@@ -6,10 +6,13 @@ Env vars (never hard-code them):
                         official `claude` CLI using your own signed-in subscription.
 Optional: CLAUDE_MODEL (default claude-sonnet-5-5)
 """
+import json
 import os
+import re
 import subprocess
 import sys
 import time
+import uuid
 
 import requests
 
@@ -57,27 +60,78 @@ def mark_read_typing(msg_id):
     )
 
 
-def ask_claude(sender, text):
-    h = history.setdefault(sender, [])
-    h.append({"role": "user", "content": text})
-    del h[:-20]  # keep last 20 turns
-    if USE_API:
+SESS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions.json")
+NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
+
+
+def load_sessions():
+    try:
+        with open(SESS_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"last": "main", "ids": {}}
+
+
+def save_sessions(d):
+    with open(SESS_FILE, "w") as f:
+        json.dump(d, f, indent=2)
+
+
+def ask_claude(name, text):
+    """Send text to the named, persistent Claude session (created on first use)."""
+    d = load_sessions()
+    d["last"] = name
+    sid = d["ids"].get(name)
+    if USE_API:  # API mode: in-memory history per session name
+        h = history.setdefault(name, [])
+        h.append({"role": "user", "content": text})
+        del h[:-20]
         resp = claude.messages.create(model=MODEL, max_tokens=1000, system=SYSTEM, messages=h)
         out = "".join(b.text for b in resp.content if b.type == "text")
+        h.append({"role": "assistant", "content": out})
+        save_sessions(d)
+        return out
+    # Official, unmodified Claude Code binary, signed in as you.
+    # --tools "" = NO tools: a WhatsApp message must never run commands on this Mac.
+    cmd = ["claude", "-p", "--tools", "", "--system-prompt", SYSTEM, "--disable-slash-commands"]
+    if sid:
+        cmd += ["--resume", sid]
     else:
-        # Official, unmodified Claude Code binary, signed in as you.
-        # --tools "" = NO tools: a WhatsApp message must never run commands on this Mac.
-        convo = "\n".join(f"{'User' if t['role'] == 'user' else 'Malik'}: {t['content']}" for t in h)
-        r = subprocess.run(
-            ["claude", "-p", "--tools", "", "--system-prompt", SYSTEM,
-             "--no-session-persistence", "--disable-slash-commands"],
-            input=convo + "\nMalik:", capture_output=True, text=True, timeout=120,
-        )
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr[:300])
-        out = r.stdout.strip()
-    h.append({"role": "assistant", "content": out})
-    return out
+        sid = str(uuid.uuid4())
+        cmd += ["--session-id", sid, "--name", f"malik-{name}"]
+    r = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=180,
+                       cwd=os.path.dirname(os.path.abspath(__file__)))
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[:300])
+    d["ids"][name] = sid  # only remember the session once it really worked
+    save_sessions(d)
+    return r.stdout.strip()
+
+
+def handle(text):
+    """Parse '@name message', '!sessions', '!forget name'. No prefix = last-used session."""
+    t = text.strip()
+    d = load_sessions()
+    if t.lower() == "!sessions":
+        names = sorted(d["ids"]) or ["(none yet)"]
+        return "Sessions: " + ", ".join(names) + f"\nCurrent: @{d['last']}\nUse '@name message' to switch or create one."
+    if t.lower().startswith("!forget "):
+        n = t.split(None, 1)[1].lstrip("@")
+        d["ids"].pop(n, None)
+        if d["last"] == n:
+            d["last"] = "main"
+        save_sessions(d)
+        return f"Forgot @{n} (its history stays on disk, but I won't resume it)."
+    m = NAME_RE.match(t)
+    if m:
+        name, body = m.group(1).lower(), (m.group(2) or "").strip()
+        if not body:
+            d["last"] = name
+            save_sessions(d)
+            return f"Switched to @{name}. Your next messages go there."
+        return f"[@{name}] " + ask_claude(name, body)
+    name = d["last"]
+    return f"[@{name}] " + ask_claude(name, t)
 
 
 def main():
@@ -114,7 +168,7 @@ def main():
                         continue
                     mark_read_typing(m["id"])
                     try:
-                        reply = ask_claude(sender, m["text"]["body"])
+                        reply = handle(m["text"]["body"])
                     except Exception as e:  # noqa: BLE001
                         print("claude error", e, file=sys.stderr)
                         reply = "Sorry, I hit an error. Try again in a moment."
