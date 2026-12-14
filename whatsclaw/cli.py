@@ -1,17 +1,20 @@
 """Entry point: python -m whatsclaw"""
 import os
 import sys
-import time
 
-from .backends import BackendError, make_backend
+from .backends import make_backend
+from .bot import Bot
 from .router import Router
 from .sessions import SessionStore
-from .whatsapp import AgentClient, iter_messages
+from .state import State
+from .whatsapp import AgentClient
 
 SYSTEM = (
     "You are a helpful personal assistant chatting on WhatsApp. "
     "Keep replies short and plain text (no markdown tables). "
-    "Never ask the user for passwords or sensitive data: this chat is not end-to-end encrypted."
+    "Never ask the user for passwords or sensitive data: this chat is not end-to-end encrypted. "
+    "Always give your complete final answer in ONE message. Never say you will get back to the user "
+    "or are 'working on it': you cannot send a second message later."
 )
 
 
@@ -29,31 +32,13 @@ def main():
               "read files your user can read. Use only with your own WhatsApp account.", file=sys.stderr)
     router = Router(SessionStore(os.path.join(home, "sessions.json")), backend)
     client = AgentClient(token)
+    state = State(os.path.join(home, "state.json"))
+    max_age = int(os.environ.get("WHATSCLAW_MAX_AGE_SECONDS", "900"))
     print(f"WhatsClaw running with backend: {backend.name} (data in {home}). Ctrl+C to stop.")
-
-    offset = None  # first poll without an offset = only NEW messages (skips the 30-day backlog)
-    while True:
-        try:
-            update = client.poll(offset)
-        except Exception as e:  # noqa: BLE001
-            print("poll error:", e, file=sys.stderr)
-            time.sleep(5)
-            continue
-        if update is None:
-            continue
-        offset = update["next_offset"]
-        for m in iter_messages(update):
-            sender = m["from"]
-            if m["type"] != "text":
-                client.send_text(sender, "I can only read text messages for now.")
-                continue
-            client.mark_read(m["id"])
-            try:
-                reply = router.handle(m["text"]["body"])
-            except (BackendError, OSError) as e:
-                print("backend error:", e, file=sys.stderr)
-                reply = "Sorry, I hit an error. Try again in a moment."
-            client.send_text(sender, reply)
+    # First ever run: no saved offset = only NEW messages. After that we resume where we
+    # stopped, so messages that arrived while the program was down still get answered
+    # (messages older than WHATSCLAW_MAX_AGE_SECONDS are skipped).
+    Bot(client, router, state, max_age=max_age).run()
 
 
 if __name__ == "__main__":
