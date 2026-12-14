@@ -37,10 +37,14 @@ class CodexCLIBackend(Backend):
     """
 
     name = "codex-cli"
+    can_restrict_tools = False  # the shell tool can't be turned off, only sandboxed read-only
 
-    def __init__(self, system, cwd, binary="codex", model=None, timeout=300):
+    def __init__(self, system, cwd, binary="codex", model=None, timeout=300, tools="read"):
         self.system, self.cwd, self.binary = system, cwd, binary
-        self.model, self.timeout = model, timeout
+        self.model, self.timeout, self.tools = model, timeout, tools
+
+    def supports_images(self):
+        return True
 
     def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         extra = ["-m", self.model] if self.model else []

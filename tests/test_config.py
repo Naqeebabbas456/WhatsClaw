@@ -102,6 +102,12 @@ class LoadTests(unittest.TestCase):
             self.assertEqual((a.name, a.backend, a.model, a.token_env), ("default", "codex-cli", "m", "WHATSAPP_AGENT_TOKEN"))
             self.assertFalse(cfg.defaults["stt"])
 
+    def test_legacy_claude_cli_ignores_a_stale_model_variable(self):
+        env = {"WHATSAPP_AGENT_TOKEN": "k", "CLAUDE_MODEL": "old-alias"}
+        self.assertIsNone(legacy_config(env).agents[0].model)
+        env["WHATSCLAW_BACKEND"] = "codex-cli"
+        self.assertEqual(legacy_config(env).agents[0].model, "old-alias")
+
     def test_legacy_backend_follows_api_key(self):
         self.assertEqual(legacy_config({"WHATSAPP_AGENT_TOKEN": "k", "ANTHROPIC_API_KEY": "x"}).agents[0].backend,
                          "anthropic-api")

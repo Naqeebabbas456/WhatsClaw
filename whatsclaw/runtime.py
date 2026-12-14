@@ -44,7 +44,10 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     data = agent_dir(home, agent.name)
     os.makedirs(data, exist_ok=True)
     token = resolve_token(agent, env, warn)
-    backend = make_backend(agent.backend, build_system(agent.system_prompt), data, model=agent.model)
+    backend = make_backend(agent.backend, build_system(agent.system_prompt), data, model=agent.model,
+                           tools=agent.tools, options=agent.options)
+    if agent.tools == "none" and not backend.can_restrict_tools and warn:
+        warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")
     router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces)
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),

@@ -190,8 +190,9 @@ def legacy_config(env=os.environ):
         "max_age_seconds": int(env.get("WHATSCLAW_MAX_AGE_SECONDS", "900")),
     })
     backend = env.get("WHATSCLAW_BACKEND") or ("anthropic-api" if env.get("ANTHROPIC_API_KEY") else "claude-cli")
-    agent = AgentConfig(name=LEGACY_NAME, backend=backend, token_env="WHATSAPP_AGENT_TOKEN",
-                        model=env.get("WHATSCLAW_MODEL") or env.get("CLAUDE_MODEL") or None,
+    # The old setup never passed a model to the claude CLI, so keep ignoring a stale CLAUDE_MODEL there.
+    model = None if backend == "claude-cli" else (env.get("WHATSCLAW_MODEL") or env.get("CLAUDE_MODEL") or None)
+    agent = AgentConfig(name=LEGACY_NAME, backend=backend, token_env="WHATSAPP_AGENT_TOKEN", model=model,
                         stt=defaults["stt"])
     return Config([agent], defaults, [], None)
 

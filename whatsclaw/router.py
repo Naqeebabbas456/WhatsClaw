@@ -9,11 +9,13 @@
 import os
 import re
 import shutil
+import uuid
 from dataclasses import dataclass, field
 
 from .compat import safe_component
 from .media import compose_prompt
 from .outbound import materialize
+from .replay import History
 
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
 
@@ -42,6 +44,7 @@ class Router:
         if low.startswith("!forget "):
             name = t.split(None, 1)[1].lstrip("@").lower()
             self.store.forget(name)
+            History(os.path.join(self.workspace(name), "history.json")).clear()
             return Reply(f"Forgot @{name}. Its history stays on disk, but it won't be resumed.")
         m = NAME_RE.match(t)
         if m:
@@ -71,8 +74,22 @@ class Router:
                 a.path = dest
             moved.append(a)
         sid = sess["id"] if sess else None
-        text, new_id = self.backend.ask(compose_prompt(body, moved), sid, label=f"whatsclaw-{name}",
+        prompt = compose_prompt(body, moved)
+        blind = [a.name for a in moved if a.kind == "image"] if not self.backend.supports_images() else []
+        if blind:
+            prompt += ("\n\n(Note: the user attached image file(s) you cannot view: " + ", ".join(blind) +
+                       ". Tell them this agent cannot see images.)")
+        history = None
+        if not self.backend.resumable:  # the backend can't continue a session: replay the saved chat instead
+            history = History(os.path.join(work, "history.json"))
+            prompt = history.render(prompt)
+        text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
                                         attachments=moved, workdir=work)
+        if history:
+            new_id = sid or str(uuid.uuid4())
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply
         clean, files = materialize(text, os.path.join(work, "outbox"), moved)
+        if history:
+            names = ", ".join(a.name for a in moved)
+            history.append(body or f"(sent {names})", clean)
         return Reply(clean, files)
