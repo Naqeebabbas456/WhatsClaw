@@ -1,0 +1,226 @@
+"""Agent configuration.
+
+Settings live in ``<home>/config.toml`` (home defaults to ``~/.whatsclaw``)::
+
+    [defaults]
+    stt = true
+    max_parallel = 3
+
+    [[agent]]
+    name = "malik"
+    account = "personal"        # a label only: WhatsApp enforces its own 5-agents-per-account limit
+    backend = "claude-cli"
+    token_env = "MALIK_TOKEN"   # exactly one of token_env / token_file / token_keyring
+
+API keys are never stored in the config file itself. With no config file, the older
+single-agent setup (WHATSAPP_AGENT_TOKEN + WHATSCLAW_* variables) keeps working.
+"""
+import os
+import re
+import stat
+from dataclasses import dataclass, field
+
+try:  # Python 3.11+
+    import tomllib
+except ImportError:  # pragma: no cover - older Pythons use the tomli backport
+    try:
+        import tomli as tomllib
+    except ImportError:
+        tomllib = None
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,29}$")
+TOOLS = ("none", "read")
+MAX_AGENTS = 10         # soft: two WhatsApp accounts x 5 agents
+PER_ACCOUNT = 5         # WhatsApp's own limit; we only warn
+LEGACY_NAME = "default"
+KEYRING_SERVICE = "whatsclaw"
+
+# Keys every agent understands. Anything else is passed on to its backend as an option.
+AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
+              "model", "system_prompt", "tools", "stt")
+INHERITED = ("backend", "model", "system_prompt", "tools", "stt")
+
+DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
+            "max_parallel": 3, "backend": "claude-cli", "tools": "read"}
+
+
+class ConfigError(ValueError):
+    """The configuration is unusable. Messages never contain API keys."""
+
+
+@dataclass
+class AgentConfig:
+    name: str
+    backend: str = "claude-cli"
+    account: str = ""
+    token_env: str = None
+    token_file: str = None
+    token_keyring: bool = False
+    model: str = None
+    system_prompt: str = None
+    tools: str = "read"
+    stt: bool = True
+    options: dict = field(default_factory=dict)  # backend-specific keys from the config file
+
+
+@dataclass
+class Config:
+    agents: list
+    defaults: dict
+    warnings: list = field(default_factory=list)
+    path: str = None  # the config file, or None for the legacy environment setup
+
+    def agent(self, name):
+        for a in self.agents:
+            if a.name == name:
+                return a
+        raise ConfigError(f"no agent named {name!r} (configured: {', '.join(a.name for a in self.agents) or 'none'})")
+
+
+def home_dir(env=os.environ):
+    return os.path.expanduser(env.get("WHATSCLAW_HOME", "~/.whatsclaw"))
+
+
+def config_path(home):
+    return os.path.join(home, "config.toml")
+
+
+def agent_dir(home, name):
+    """Where one agent keeps its state, sessions and workspaces.
+
+    The pre-multi-agent layout put these directly in ``home``. Claude Code ties a session to
+    the folder it ran in, so moving that data would break resuming old sessions; the agent
+    called ``default`` therefore keeps using ``home`` while that old data exists.
+    """
+    new = os.path.join(home, "agents", name)
+    if name == LEGACY_NAME and not os.path.isdir(new):
+        if any(os.path.exists(os.path.join(home, f)) for f in ("state.json", "sessions.json")):
+            return home
+    return new
+
+
+def load_config(home, env=os.environ):
+    path = config_path(home)
+    if os.path.exists(path):
+        return parse_config(_read_toml(path), path)
+    return legacy_config(env)
+
+
+def _read_toml(path):
+    if tomllib is None:
+        raise ConfigError("Reading config.toml needs the 'tomli' package on Python < 3.11: pip install tomli")
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path} is not valid TOML: {e}") from None
+
+
+def parse_config(data, path=None):
+    defaults = dict(DEFAULTS)
+    raw_defaults = data.get("defaults", {})
+    if not isinstance(raw_defaults, dict):
+        raise ConfigError("[defaults] must be a table")
+    defaults.update(raw_defaults)
+    raw_agents = data.get("agent", [])
+    if not isinstance(raw_agents, list):
+        raise ConfigError("agents must be written as [[agent]] tables")
+    agents, seen = [], set()
+    for i, raw in enumerate(raw_agents, 1):
+        a = _make_agent(raw, defaults, i)
+        if a.name in seen:
+            raise ConfigError(f"agent name {a.name!r} is used twice")
+        seen.add(a.name)
+        agents.append(a)
+    if not agents:
+        raise ConfigError(f"No agents in {path or 'the config'}. Add one with: whatsclaw add")
+    return Config(agents, defaults, _warnings(agents), path)
+
+
+def _make_agent(raw, defaults, index):
+    if not isinstance(raw, dict):
+        raise ConfigError(f"agent #{index} must be a table")
+    name = str(raw.get("name", "")).strip().lower()
+    if not NAME_RE.match(name):
+        raise ConfigError(f"agent #{index}: name {raw.get('name')!r} must be 1-30 characters: "
+                          "lowercase letters, digits, '-' or '_', starting with a letter or digit")
+    merged = {k: defaults[k] for k in INHERITED if defaults.get(k) is not None}
+    merged.update(raw)
+    tools = merged.get("tools", "read")
+    if tools not in TOOLS:
+        raise ConfigError(f"agent {name}: tools must be one of {', '.join(TOOLS)} (got {tools!r})")
+    sources = [k for k in ("token_env", "token_file") if merged.get(k)] + (["token_keyring"] if merged.get("token_keyring") else [])
+    if len(sources) != 1:
+        raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
+                          "(keys are never stored in config.toml itself)")
+    options = {k: v for k, v in merged.items() if k not in AGENT_KEYS}
+    return AgentConfig(
+        name=name, backend=str(merged.get("backend", "claude-cli")), account=str(merged.get("account", "")),
+        token_env=merged.get("token_env") or None, token_file=merged.get("token_file") or None,
+        token_keyring=bool(merged.get("token_keyring")), model=merged.get("model") or None,
+        system_prompt=merged.get("system_prompt") or None, tools=tools,
+        stt=bool(merged.get("stt", True)), options=options)
+
+
+def _warnings(agents):
+    out = []
+    if len(agents) > MAX_AGENTS:
+        out.append(f"{len(agents)} agents configured; WhatsApp allows 5 per account, so more than "
+                   f"{MAX_AGENTS} (two accounts) is unusual.")
+    per = {}
+    for a in agents:
+        per.setdefault(a.account, []).append(a.name)
+    for account, names in per.items():
+        if account and len(names) > PER_ACCOUNT:
+            out.append(f"{len(names)} agents are labelled account {account!r} but WhatsApp allows {PER_ACCOUNT} "
+                       f"per account: {', '.join(names)}")
+    return out
+
+
+def legacy_config(env=os.environ):
+    """The original setup: one agent from WHATSAPP_AGENT_TOKEN and WHATSCLAW_* variables."""
+    if not env.get("WHATSAPP_AGENT_TOKEN"):
+        raise ConfigError("No agents configured. Run 'whatsclaw add', or set WHATSAPP_AGENT_TOKEN "
+                          "(WhatsApp > Settings > Agents > your agent > Chat info > API key).")
+    defaults = dict(DEFAULTS)
+    defaults.update({
+        "stt": env.get("WHATSCLAW_STT", "on") != "off",
+        "stt_model": env.get("WHATSCLAW_STT_MODEL", "base"),
+        "stt_language": env.get("WHATSCLAW_STT_LANGUAGE") or None,
+        "max_age_seconds": int(env.get("WHATSCLAW_MAX_AGE_SECONDS", "900")),
+    })
+    backend = env.get("WHATSCLAW_BACKEND") or ("anthropic-api" if env.get("ANTHROPIC_API_KEY") else "claude-cli")
+    agent = AgentConfig(name=LEGACY_NAME, backend=backend, token_env="WHATSAPP_AGENT_TOKEN",
+                        model=env.get("WHATSCLAW_MODEL") or env.get("CLAUDE_MODEL") or None,
+                        stt=defaults["stt"])
+    return Config([agent], defaults, [], None)
+
+
+def resolve_token(agent, env=os.environ, warn=None):
+    """Return the agent's WhatsApp API key from its configured source."""
+    if agent.token_env:
+        value = env.get(agent.token_env)
+        if not value:
+            raise ConfigError(f"agent {agent.name}: environment variable {agent.token_env} is not set")
+        return value.strip()
+    if agent.token_file:
+        path = os.path.expanduser(agent.token_file)
+        try:
+            with open(path, encoding="utf-8") as f:
+                value = f.read().strip()
+            mode = os.stat(path).st_mode
+        except OSError as e:
+            raise ConfigError(f"agent {agent.name}: cannot read key file {path} ({e.strerror})") from None
+        if warn and os.name == "posix" and mode & (stat.S_IRWXG | stat.S_IRWXO):
+            warn(f"agent {agent.name}: key file {path} is readable by other users; run: chmod 600 {path}")
+        if not value:
+            raise ConfigError(f"agent {agent.name}: key file {path} is empty")
+        return value
+    try:
+        import keyring
+    except ImportError:
+        raise ConfigError(f"agent {agent.name}: token_keyring needs the keyring package: pip install keyring") from None
+    value = keyring.get_password(KEYRING_SERVICE, agent.name)
+    if not value:
+        raise ConfigError(f"agent {agent.name}: no key in the system keychain (run: whatsclaw add)")
+    return value
