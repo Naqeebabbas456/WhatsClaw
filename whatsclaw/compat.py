@@ -26,3 +26,19 @@ def run(cmd, input_text, cwd, timeout):
     """subprocess.run with UTF-8 in and out (Windows defaults to a legacy code page)."""
     return subprocess.run(cmd, input=input_text, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=timeout, cwd=cwd)
+
+
+def find_binary(binary):
+    """Full path of a CLI (a string, or the first item of an argument list), or None if it isn't installed."""
+    name = binary[0] if isinstance(binary, (list, tuple)) else binary
+    return shutil.which(name)
+
+
+def version_of(cmd, timeout=20):
+    """First line of `<cmd> --version`, or None if it can't be run."""
+    try:
+        r = run([*cmd, "--version"], None, None, timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = (r.stdout or r.stderr or "").strip().splitlines()
+    return out[0] if r.returncode == 0 and out else None

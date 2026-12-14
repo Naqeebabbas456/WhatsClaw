@@ -42,6 +42,21 @@ class AgentClient:
         r.raise_for_status()
         return r.json()
 
+    def check(self):
+        """Ask WhatsApp, without waiting, whether this key is accepted.
+
+        Returns "ok" or "in_use" (valid, but another process is polling with it right now).
+        Raises AuthError for a rejected key. Note that this is a poll: it briefly displaces
+        another poller using the same key.
+        """
+        r = self.http.get(f"{self.base}/updates", params={"limit": 1, "timeout": 0}, timeout=20)
+        if r.status_code in (400, 401):
+            raise AuthError(f"WhatsApp rejected the API key (HTTP {r.status_code}).")
+        if r.status_code == 409:
+            return "in_use"
+        r.raise_for_status()
+        return "ok"
+
     def send_text(self, to, text):
         # Limits: 12 sends/min, no concurrent sends to one recipient.
         for i in range(0, max(len(text), 1), MAX_TEXT):

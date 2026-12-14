@@ -225,3 +225,86 @@ def resolve_token(agent, env=os.environ, warn=None):
     if not value:
         raise ConfigError(f"agent {agent.name}: no key in the system keychain (run: whatsclaw add)")
     return value
+
+
+# ---------------------------------------------------------------------------
+# Writing config.toml (used by `whatsclaw add` / `remove`)
+# ---------------------------------------------------------------------------
+_BARE = re.compile(r"^[A-Za-z0-9_-]+$")
+HEADER = ("# WhatsClaw configuration. Docs: README.md\n"
+          "# API keys never go in this file: each agent names where its key lives\n"
+          "# (token_env, token_file or token_keyring).\n")
+
+
+def toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        import json
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(x)}" for k, x in v.items()) + " }"
+    raise ConfigError(f"cannot write a {type(v).__name__} to config.toml")
+
+
+def toml_key(k):
+    return k if _BARE.match(k) else toml_value(k)
+
+
+def agent_block(fields):
+    """One [[agent]] table as text."""
+    lines = ["[[agent]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in fields.items() if v is not None]
+    return "\n".join(lines) + "\n"
+
+
+def dump_toml(data):
+    out = [f"{toml_key(k)} = {toml_value(v)}" for k, v in data.items() if k not in ("defaults", "agent")]
+    text = "\n".join(out) + ("\n\n" if out else "")
+    if data.get("defaults"):
+        text += "[defaults]\n" + "".join(f"{toml_key(k)} = {toml_value(v)}\n" for k, v in data["defaults"].items()
+                                          if v is not None) + "\n"
+    text += "\n".join(agent_block(a) for a in data.get("agent", []))
+    return text
+
+
+def read_raw(home):
+    """The config file as plain dicts, or {} if there is none."""
+    path = config_path(home)
+    return _read_toml(path) if os.path.exists(path) else {}
+
+
+def write_text(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def legacy_as_raw(env=os.environ):
+    """The environment-variable setup written out as config.toml data (so `add` doesn't drop it)."""
+    cfg = legacy_config(env)
+    a = cfg.agents[0]
+    fields = {"name": a.name, "backend": a.backend, "model": a.model, "token_env": a.token_env}
+    changed = {k: v for k, v in cfg.defaults.items() if DEFAULTS.get(k) != v and k in
+              ("stt", "stt_model", "stt_language", "max_age_seconds") and v is not None}
+    return {"defaults": changed, "agent": [fields]}
+
+
+def remove_agent(home, name):
+    """Rewrite config.toml without agent `name`. Returns the removed agent's raw table, or None.
+    (Rewriting drops any comments in the file.)"""
+    path = config_path(home)
+    data = read_raw(home)
+    agents = data.get("agent", [])
+    keep = [a for a in agents if str(a.get("name", "")).strip().lower() != name]
+    if len(keep) == len(agents):
+        return None
+    removed = [a for a in agents if a not in keep][0]
+    data["agent"] = keep
+    write_text(path, HEADER + "\n" + dump_toml(data))
+    return removed

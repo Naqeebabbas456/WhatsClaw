@@ -1,7 +1,7 @@
 import json
 import os
 
-from ..compat import command, run
+from ..compat import command, find_binary, run, version_of
 from .base import Backend, BackendError
 
 REPLY_TYPES = ("agent_message", "assistant_message")
@@ -45,6 +45,22 @@ class CodexCLIBackend(Backend):
 
     def supports_images(self):
         return True
+
+    def diagnose(self):
+        path = find_binary(self.binary)
+        if not path:
+            return [("fail", f"{self.binary!r} was not found on PATH. Install the Codex CLI, then run 'codex login'.")]
+        out = [("ok", f"found {path}" + (f" ({v})" if (v := version_of(command(self.binary))) else ""))]
+        try:
+            r = run([*command(self.binary), "login", "status"], None, None, 20)
+            text = (r.stdout or r.stderr or "").strip()
+            if r.returncode != 0 or "not logged in" in text.lower():
+                out.append(("fail", "Codex is not signed in: run 'codex login'"))
+            else:
+                out.append(("ok", "Codex is signed in"))
+        except Exception:  # noqa: BLE001
+            out.append(("warn", "could not check the Codex sign-in; if replies fail, run 'codex login'"))
+        return out
 
     def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         extra = ["-m", self.model] if self.model else []

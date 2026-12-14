@@ -1,0 +1,340 @@
+"""Commands that manage agents: add, list, remove, doctor."""
+import getpass
+import hashlib
+import importlib.util
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+import requests
+
+from . import config as C
+from .backends import available, make_backend
+from .locks import AgentLock, is_running
+from .sessions import SessionStore
+from .supervisor import CODEX_WARNING
+from .whatsapp import AgentClient, AuthError
+
+TAGS = {"ok": "[ok]  ", "warn": "[warn]", "fail": "[FAIL]"}
+
+
+def _digest(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _is_interactive(args):
+    value = getattr(args, "interactive", None)
+    return sys.stdin.isatty() if value is None else value
+
+
+def _clean_key(text):
+    return (text or "").strip().strip("'\"").strip()
+
+
+def _env_name(name):
+    return "WHATSCLAW_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_TOKEN"
+
+
+def _key_description(agent):
+    if agent.token_env:
+        return f"env {agent.token_env}"
+    if agent.token_file:
+        return f"file {agent.token_file}"
+    return "keychain"
+
+
+# ---------------------------------------------------------------------------
+# add
+# ---------------------------------------------------------------------------
+def cmd_add(args, home, input_fn=input, secret_fn=getpass.getpass, out=print, client_factory=AgentClient,
+            env=os.environ, stdin=None):
+    interactive = _is_interactive(args)
+    stdin = stdin or sys.stdin
+
+    def ask(label, value=None, default=None, flag=None, valid=None, secret=False):
+        if value is not None:
+            return value
+        if not interactive:
+            if default is not None:
+                return default
+            raise C.ConfigError(f"--{flag} is required when not running interactively")
+        while True:
+            shown = f" [{default}]" if default else ""
+            answer = (secret_fn(f"{label}: ") if secret else input_fn(f"{label}{shown}: ")).strip()
+            answer = answer or (default or "")
+            problem = valid(answer) if valid else None
+            if not problem:
+                return answer
+            out(f"  {problem}")
+
+    raw = C.read_raw(home)
+    started_fresh = not raw
+    if started_fresh and env.get("WHATSAPP_AGENT_TOKEN"):
+        raw = C.legacy_as_raw(env)
+        out("Keeping your existing single-agent setup as agent 'default' (key from WHATSAPP_AGENT_TOKEN).")
+    existing = [str(a.get("name", "")).lower() for a in raw.get("agent", [])]
+
+    def check_name(n):
+        n = n.lower()
+        if not C.NAME_RE.match(n):
+            return "Use 1-30 characters: lowercase letters, digits, '-' or '_'."
+        if n in existing:
+            return f"An agent called {n!r} already exists."
+        return None
+
+    name = ask("Agent name (as in WhatsApp > Settings > Agents)", args.name, flag="name", valid=check_name).lower()
+    if check_name(name):
+        raise C.ConfigError(check_name(name))
+    known = available()
+
+    def check_backend(b):
+        return None if b in known else f"Choose one of: {', '.join(known)}"
+
+    backend = ask("Backend (" + ", ".join(known) + ")", args.backend, default="claude-cli", flag="backend",
+                  valid=check_backend)
+    if check_backend(backend):
+        raise C.ConfigError(check_backend(backend))
+    account = ask("Account label, e.g. personal or work (optional)", args.account, default="", flag="account")
+    tools = args.tools or "read"
+    if tools not in C.TOOLS:
+        raise C.ConfigError(f"--tools must be one of: {', '.join(C.TOOLS)}")
+    source = ask("Where should the API key live? file / env / keychain", args.key_source, default="file",
+                 flag="key-source", valid=lambda v: None if v in ("file", "env", "keychain") else "Choose file, env or keychain.")
+    if source not in ("file", "env", "keychain"):
+        raise C.ConfigError("--key-source must be file, env or keychain")
+
+    fields = {"name": name, "account": account or None, "backend": backend, "model": args.model,
+              "tools": tools if tools != "read" else None}
+    key = None
+    if source == "env":
+        var = args.token_env or _env_name(name)
+        fields["token_env"] = var
+        key = env.get(var)
+    else:
+        if args.key_stdin:
+            key = _clean_key(stdin.read())
+        else:
+            key = _clean_key(ask("Paste the agent's API key (hidden)", None, flag="key-stdin", secret=True))
+        if not key or re.search(r"\s", key):
+            raise C.ConfigError("That doesn't look like an API key (empty, or contains spaces).")
+
+    if key:
+        for other in raw.get("agent", []):
+            try:
+                other_key = C.resolve_token(_agent_from_raw(other), env)
+            except C.ConfigError:
+                continue
+            if other_key == key:
+                raise C.ConfigError(f"That key already belongs to agent {other.get('name')!r}. Every agent has "
+                                    "its own key (WhatsApp > Settings > Agents > your agent > Chat info > API key).")
+        if not args.no_check:
+            try:
+                state = client_factory(key).check()
+                out("Key accepted by WhatsApp" + (" (in use right now by another process)." if state == "in_use" else "."))
+            except AuthError:
+                if not args.force:
+                    raise C.ConfigError("WhatsApp rejected that key, so nothing was saved. Copy it again from "
+                                        "Chat info > API key (or use --force to save it anyway).") from None
+                out("WhatsApp rejected the key; saving anyway because of --force.")
+            except requests.RequestException as e:
+                out(f"Could not reach WhatsApp to check the key ({type(e).__name__}); saving it anyway.")
+    elif source == "env":
+        out(f"{fields['token_env']} is not set in this shell, so the key was not checked.")
+
+    if source == "file":
+        keys = os.path.join(home, "keys")
+        os.makedirs(keys, mode=0o700, exist_ok=True)
+        path = os.path.join(keys, f"{name}.key")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        fields["token_file"] = path
+    elif source == "keychain":
+        try:
+            import keyring
+        except ImportError:
+            raise C.ConfigError("Keychain storage needs the keyring package: pip install keyring") from None
+        keyring.set_password(C.KEYRING_SERVICE, name, key)
+        fields["token_keyring"] = True
+
+    notes = []
+    if backend == "command":
+        notes = ["# This backend runs any CLI. Add these before starting (see README):",
+                 "# run = [\"mytool\", \"--message\", \"{prompt}\"]",
+                 "# resume = [\"mytool\", \"--continue\", \"--message\", \"{prompt}\"]   # optional"]
+    path = C.config_path(home)
+    if started_fresh or not os.path.exists(path):
+        raw.setdefault("agent", []).append({k: v for k, v in fields.items() if v is not None})
+        C.write_text(path, C.HEADER + "\n" + C.dump_toml(raw) + ("\n".join(notes) + "\n" if notes else ""))
+    else:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        block = C.agent_block(fields) + ("\n".join(notes) + "\n" if notes else "")
+        C.write_text(path, text.rstrip("\n") + "\n\n" + block)
+    cfg = C.load_config(home, env)  # re-read: proves the file is valid
+    out(f"Added agent {name!r} ({backend}) to {path}")
+    out({"file": f"Key saved to {fields.get('token_file')} (owner-only permissions).",
+         "keychain": "Key saved in the system keychain.",
+         "env": f"Before starting, run: export {fields.get('token_env')}='<the key>'  (Windows: setx / $env:)"}[source])
+    for w in cfg.warnings:
+        out("WARNING: " + w)
+    if backend == "command":
+        out(f"Edit {path} and set run = [...] for this agent, then check it with: whatsclaw doctor {name}")
+    if backend == "codex-cli":
+        out("WARNING: " + CODEX_WARNING)
+    out("Start everything with: whatsclaw run")
+    return 0
+
+
+def _agent_from_raw(raw_agent):
+    return C.AgentConfig(name=str(raw_agent.get("name", "")), token_env=raw_agent.get("token_env"),
+                         token_file=raw_agent.get("token_file"), token_keyring=bool(raw_agent.get("token_keyring")))
+
+
+# ---------------------------------------------------------------------------
+# list
+# ---------------------------------------------------------------------------
+def cmd_list(args, home, out=print, env=os.environ):
+    cfg = C.load_config(home, env)
+    rows = [("NAME", "ACCOUNT", "BACKEND", "KEY", "STATE", "SESSIONS")]
+    for a in cfg.agents:
+        data = C.agent_dir(home, a.name)
+        lock = os.path.join(data, "run.lock")
+        try:
+            C.resolve_token(a, env)
+            key = _key_description(a) + " (found)"
+        except C.ConfigError:
+            key = _key_description(a) + " (MISSING)"
+        pid = AgentLock.holder(lock)
+        state = f"running (pid {pid})" if is_running(lock) and pid else ("running" if is_running(lock) else "stopped")
+        sessions = len(SessionStore(os.path.join(data, "sessions.json")).names())
+        rows.append((a.name, a.account or "-", a.backend, key, state, str(sessions)))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        out("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+    out(f"\nConfig: {cfg.path or 'environment variables (no config.toml yet; whatsclaw add creates one)'}")
+    for w in cfg.warnings:
+        out("WARNING: " + w)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# remove
+# ---------------------------------------------------------------------------
+def cmd_remove(args, home, input_fn=input, out=print, env=os.environ):
+    name = args.name.lower()
+    if not os.path.exists(C.config_path(home)):
+        raise C.ConfigError("There is no config.toml. The single-agent setup is controlled by environment "
+                            "variables: unset WHATSAPP_AGENT_TOKEN to stop using it.")
+    interactive = _is_interactive(args)
+
+    def confirm(question, flag):
+        if flag:
+            return True
+        return interactive and input_fn(question + " [y/N] ").strip().lower() in ("y", "yes")
+
+    cfg = C.load_config(home, env)
+    agent = cfg.agent(name)
+    if not confirm(f"Remove agent {name!r} from the config?", args.yes):
+        out("Nothing changed.")
+        return 1
+    data = C.agent_dir(home, name)
+    lock = os.path.join(data, "run.lock")
+    if is_running(lock):
+        out(f"Note: {name!r} is running right now; it keeps running until you restart WhatsClaw.")
+    C.remove_agent(home, name)
+    out(f"Removed {name!r} from {C.config_path(home)} (comments in the file are not kept when rewriting).")
+    keys_dir = os.path.realpath(os.path.join(home, "keys"))
+    if agent.token_file and os.path.realpath(os.path.expanduser(agent.token_file)).startswith(keys_dir + os.sep):
+        if confirm("Also delete its saved key file?", args.delete_key):
+            os.remove(os.path.expanduser(agent.token_file))
+            out("Deleted the key file.")
+    elif agent.token_keyring and confirm("Also delete its key from the system keychain?", args.delete_key):
+        try:
+            import keyring
+            keyring.delete_password(C.KEYRING_SERVICE, name)
+            out("Deleted the keychain entry.")
+        except Exception as e:  # noqa: BLE001
+            out(f"Could not delete the keychain entry ({type(e).__name__}).")
+    agents_root = os.path.realpath(os.path.join(home, "agents"))
+    if os.path.isdir(data) and os.path.realpath(data).startswith(agents_root + os.sep):
+        if confirm(f"Also delete its sessions and files ({data})?", args.delete_data):
+            shutil.rmtree(data)
+            out("Deleted its data.")
+        else:
+            out(f"Its sessions and files stay in {data}.")
+    elif data == home:
+        out("Its data lives in the main WhatsClaw folder and was left alone.")
+    out("Also remove it in WhatsApp (Settings > Agents) if you no longer want the chat.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# doctor
+# ---------------------------------------------------------------------------
+def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient):
+    failures = 0
+
+    def show(level, message, indent="  "):
+        nonlocal failures
+        failures += level == "fail"
+        out(f"{indent}{TAGS[level]} {message}")
+
+    out("WhatsClaw doctor")
+    show("ok", f"Python {sys.version.split()[0]} on {sys.platform}")
+    cfg = C.load_config(home, env)
+    show("ok", f"config: {cfg.path or 'environment variables (no config.toml)'}")
+    for w in cfg.warnings:
+        show("warn", w)
+    names = [n.lower() for n in args.names] or [a.name for a in cfg.agents]
+    agents = [cfg.agent(n) for n in names]
+    seen = {}
+    for a in agents:
+        out(f"\nagent {a.name} ({a.backend}" + (f", account {a.account}" if a.account else "") + ")")
+        token = None
+        try:
+            token = C.resolve_token(a, env, lambda m: show("warn", m.split(": ", 1)[-1]))
+            show("ok", f"API key found ({_key_description(a)})")
+            if _digest(token) in seen:
+                show("fail", f"same API key as agent {seen[_digest(token)]!r}; each agent needs its own")
+            seen.setdefault(_digest(token), a.name)
+        except C.ConfigError as e:
+            show("fail", str(e))
+        scratch = tempfile.mkdtemp(prefix="whatsclaw-doctor-")
+        try:
+            backend = make_backend(a.backend, "doctor", scratch, model=a.model, tools=a.tools, options=a.options)
+            for level, message in backend.diagnose():
+                show(level, f"{a.backend}: {message}")
+            if a.tools == "none" and not backend.can_restrict_tools:
+                show("warn", f"tools = 'none' cannot be enforced by the {a.backend} backend")
+            if a.backend == "codex-cli":
+                show("warn", CODEX_WARNING)
+        except Exception as e:  # noqa: BLE001  (bad settings, missing packages ...)
+            show("fail", f"{a.backend}: {e}")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if a.stt:
+            if importlib.util.find_spec("faster_whisper"):
+                show("ok", "voice notes: faster-whisper installed")
+            else:
+                show("warn", "voice notes are off: pip install -e '.[voice]'")
+        if args.online and token:
+            if is_running(os.path.join(C.agent_dir(home, a.name), "run.lock")):
+                show("warn", "online check skipped: this agent is running (the check would interrupt it)")
+                continue
+            try:
+                client_factory(token).check()
+                show("ok", "WhatsApp accepted the key")
+            except AuthError:
+                show("fail", "WhatsApp rejected the key (revoked or rotated?). Copy a new one from Chat info > API key")
+            except requests.RequestException as e:
+                show("warn", f"could not reach WhatsApp ({type(e).__name__})")
+    out("\n" + ("Problems found: fix the [FAIL] lines above." if failures else "Everything looks fine.")
+        + ("" if args.online else "  (Add --online to also test the keys against WhatsApp.)"))
+    return 1 if failures else 0

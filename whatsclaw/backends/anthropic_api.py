@@ -26,6 +26,11 @@ class AnthropicAPIBackend(Backend):
     def supports_images(self):
         return True
 
+    def diagnose(self):
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return [("ok", "ANTHROPIC_API_KEY is set")]
+        return [("fail", "ANTHROPIC_API_KEY is not set (create a key at console.anthropic.com)")]
+
     def _path(self, session_id, workdir):
         folder = workdir or self.cwd
         return os.path.join(folder, f"history-{session_id}.json") if folder else None

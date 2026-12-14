@@ -3,6 +3,7 @@ import argparse
 import sys
 
 from .config import ConfigError, home_dir, load_config
+from . import manage
 from .supervisor import Supervisor
 
 
@@ -28,6 +29,34 @@ def build_parser():
     run = sub.add_parser("run", help="run all configured agents (the default), or only the named ones")
     run.add_argument("names", nargs="*", metavar="NAME")
     run.set_defaults(func=cmd_run)
+
+    add = sub.add_parser("add", help="add an agent (asks for what it needs)")
+    add.add_argument("--name")
+    add.add_argument("--backend", help="claude-cli, anthropic-api, codex-cli, command, or an installed plugin")
+    add.add_argument("--account", help="a label such as personal or work (WhatsApp allows 5 agents per account)")
+    add.add_argument("--model")
+    add.add_argument("--tools", choices=("none", "read"))
+    add.add_argument("--key-source", choices=("file", "env", "keychain"), help="where the API key is kept (default: file)")
+    add.add_argument("--token-env", help="with --key-source env: the environment variable that holds the key")
+    add.add_argument("--key-stdin", action="store_true", help="read the key from standard input instead of prompting")
+    add.add_argument("--no-check", action="store_true", help="don't test the key against WhatsApp")
+    add.add_argument("--force", action="store_true", help="save the agent even if WhatsApp rejects the key")
+    add.set_defaults(func=lambda args, home: manage.cmd_add(args, home))
+
+    ls = sub.add_parser("list", help="show agents, their backend, key and whether they are running")
+    ls.set_defaults(func=lambda args, home: manage.cmd_list(args, home))
+
+    rm = sub.add_parser("remove", help="remove an agent from the config")
+    rm.add_argument("name")
+    rm.add_argument("--yes", action="store_true", help="don't ask before removing")
+    rm.add_argument("--delete-key", action="store_true", help="also delete its saved key")
+    rm.add_argument("--delete-data", action="store_true", help="also delete its sessions and files")
+    rm.set_defaults(func=lambda args, home: manage.cmd_remove(args, home))
+
+    doc = sub.add_parser("doctor", help="check keys, backends and voice support")
+    doc.add_argument("names", nargs="*", metavar="NAME")
+    doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
+    doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
     return parser
 
 

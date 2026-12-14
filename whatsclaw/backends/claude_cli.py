@@ -1,7 +1,7 @@
 import os
 import uuid
 
-from ..compat import command, run
+from ..compat import command, find_binary, run, version_of
 from .base import Backend, BackendError
 
 
@@ -26,6 +26,14 @@ class ClaudeCLIBackend(Backend):
 
     def supports_images(self):
         return self.tools == "read"  # images are viewed with the Read tool
+
+    def diagnose(self):
+        path = find_binary(self.binary)
+        if not path:
+            return [("fail", f"{self.binary!r} was not found on PATH. Install Claude Code, then run 'claude' once to sign in.")]
+        version = version_of(command(self.binary))
+        return [("ok", f"found {path}" + (f" ({version})" if version else "")),
+                ("warn", "sign-in can't be checked from here; if replies fail, run 'claude' once and sign in")]
 
     def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         cmd = [*command(self.binary), "-p", "--tools", "Read" if self.tools == "read" else "",

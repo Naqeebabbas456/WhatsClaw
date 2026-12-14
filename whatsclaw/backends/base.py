@@ -28,5 +28,9 @@ class Backend:
     def supports_images(self):
         return False
 
+    def diagnose(self):
+        """Self-check for `whatsclaw doctor`: a list of (level, message), level "ok", "warn" or "fail"."""
+        return []
+
     def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         raise NotImplementedError

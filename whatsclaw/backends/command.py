@@ -33,7 +33,7 @@ import os
 import re
 import uuid
 
-from ..compat import command, run
+from ..compat import command, find_binary, run
 from .base import Backend, BackendError
 
 PLACEHOLDERS = ("prompt", "session_id", "workdir", "model", "system_prompt_file", "image_paths")
@@ -121,6 +121,18 @@ class CommandBackend(Backend):
 
     def supports_images(self):
         return "{image_paths}" in self.run_template
+
+    def diagnose(self):
+        out = []
+        for label, template in (("run", self.run_template), ("resume", self.resume_template)):
+            if template is None:
+                continue
+            path = find_binary(template[0])
+            out.append(("ok", f"{label}: found {path}") if path else
+                       ("fail", f"{label}: {template[0]!r} was not found on PATH"))
+        if not self.resumable:
+            out.append(("ok", "no resume template: WhatsClaw replays the saved conversation in each prompt"))
+        return out
 
     def _expand(self, template, values, images):
         out = []
