@@ -3,6 +3,8 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import types
 
 from whatsclaw import backends
 from whatsclaw.backends.base import BackendError
@@ -218,6 +220,37 @@ class ValidationTests(unittest.TestCase):
 
     def test_resume_template_is_validated_too(self):
         self.assertIn("resume", self.bad(resume=["tool", "{nope}"]))
+
+
+class OpenCodeRecipeTests(Base):
+    """The README's OpenCode recipe: prompt on stdin, --continue to resume, --model only when configured."""
+
+    def calls_for(self, model):
+        seen = []
+
+        def fake_run(cmd, text, cwd, timeout):
+            seen.append((cmd, text))
+            return types.SimpleNamespace(returncode=0, stdout="answer", stderr="")
+
+        b = CommandBackend("PERSONA", self.dir.name, model=model,
+                           run=["opencode", "run", "--model", "{model}"],
+                           resume=["opencode", "run", "--continue", "--model", "{model}"])
+        with mock.patch("whatsclaw.backends.command.run", fake_run):
+            _, sid = b.ask("hello", workdir=self.work)
+            b.ask("again", sid, workdir=self.work)
+        return seen
+
+    def test_with_a_model(self):
+        (first, first_in), (second, second_in) = self.calls_for("anthropic/claude-x")
+        self.assertEqual(first[1:], ["run", "--model", "anthropic/claude-x"])
+        self.assertEqual(second[1:], ["run", "--continue", "--model", "anthropic/claude-x"])
+        self.assertEqual(first_in, "PERSONA\n\nhello")  # prompt goes on stdin, persona on the first message only
+        self.assertEqual(second_in, "again")
+
+    def test_without_a_model_the_flag_is_left_out(self):
+        (first, _), (second, _) = self.calls_for(None)
+        self.assertEqual(first[1:], ["run"])
+        self.assertEqual(second[1:], ["run", "--continue"])
 
 
 class ConfigEndToEndTests(Base):

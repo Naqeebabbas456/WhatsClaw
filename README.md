@@ -119,8 +119,21 @@ automatically.
 | `command` | Any CLI, set up in the config | See below. |
 | plugins | Packages that register a backend | See below. |
 
-OpenCode does not have its own backend yet: I could not verify its command-line options and JSON output,
-so I did not guess. Check `opencode run --help` and describe it with the `command` backend below.
+OpenCode has no built-in backend yet. This recipe uses the `command` backend below with options that
+OpenCode's source confirms (`run`, `--continue`, `--model`; the prompt is read from standard input; without
+`--auto` a non-interactive run rejects any permission request, so file edits and shell commands are refused):
+```toml
+[[agent]]
+name = "oc"
+backend = "command"
+token_env = "OC_TOKEN"
+model = "provider/model"    # optional; remove the line to use OpenCode's default
+run    = ["opencode", "run", "--model", "{model}"]
+resume = ["opencode", "run", "--continue", "--model", "{model}"]
+```
+**Not verified against a real install:** whether `--continue` stays inside the session's own folder (it must,
+or sessions would mix), and how OpenCode behaves with images. Run `whatsclaw doctor oc`, test with a spare chat,
+and check `opencode run --help` for your version. When `model` is not set, the `--model` option is left out.
 
 ### The `command` backend: any CLI agent, no code
 ```toml
