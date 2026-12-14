@@ -14,11 +14,20 @@ the agent backend you choose.
 - **Named, persistent sessions.** `@work plan my week` resumes (or creates) the `work` session.
   A message without `@name` continues the most recently used session.
 - Commands: `!sessions` (list), `!forget <name>` (stop resuming a session).
+- **Send images and documents.** Photos (JPG/PNG/WebP), PDF, DOCX, TXT, MD, CSV and similar
+  files are read by the agent. A caption works as the instruction; files sent without text wait
+  and join your next message. Add `@name` in the caption to choose the session.
+- **Get edited documents back.** Send a CV as DOCX and ask for changes: you receive
+  `cv-updated.docx` with your original layout and styles kept (only the edited paragraphs change).
+  A PDF (or any other document) comes back as an editable `.docx`. The agent can also send new
+  `.docx`, `.md`, `.txt`, `.csv` or `.json` files.
+- **Reliable replies.** Errors and timeouts never stop the bot; the poll position is saved, so
+  messages sent while it was down are answered after a restart (up to 15 minutes old, see below).
 - Pluggable backends:
 
 | Backend (`WHATSCLAW_BACKEND`) | Uses | Tools |
 |---|---|---|
-| `claude-cli` (default) | The unmodified `claude` CLI, signed in as you | Disabled |
+| `claude-cli` (default) | The unmodified `claude` CLI, signed in as you | Read-only `Read`, limited to the session folder |
 | `anthropic-api` (default if `ANTHROPIC_API_KEY` is set) | Anthropic API key | None |
 | `codex-cli` | The `codex` CLI (`codex login` or `CODEX_API_KEY`) | Read-only sandbox, **cannot be fully disabled** |
 
@@ -44,10 +53,19 @@ the agent backend you choose.
 | `WHATSCLAW_BACKEND` | `claude-cli`, `anthropic-api` or `codex-cli`. |
 | `WHATSCLAW_MODEL` | Optional model id for the API and Codex backends. |
 | `ANTHROPIC_API_KEY` | Enables the `anthropic-api` backend by default. |
-| `WHATSCLAW_HOME` | Data folder (default `~/.whatsclaw`, holds `sessions.json`). |
+| `WHATSCLAW_MAX_AGE_SECONDS` | Ignore messages older than this after a restart (default `900`). |
+| `WHATSCLAW_HOME` | Data folder (default `~/.whatsclaw`): `sessions.json`, `state.json`, `workspaces/<session>/{inbox,outbox}`. |
 
 WhatsClaw only runs while the process is running. Use an always-on machine for 24/7 replies.
 A session belongs to the backend that created it; switch backends with a new `@name`.
+
+## Example
+- Send your CV (DOCX) with the caption `@cv rewrite my summary and add Python to my skills`.
+- Send three photos of a whiteboard, then `@notes turn these into a checklist`.
+
+Limits: images up to 5 MB and documents up to 16 MB (WhatsApp limits), 12 messages per minute.
+Not supported yet: voice notes, video, stickers, XLSX/PPTX, PDF output, DOCX comments/tracked
+changes, and hyperlinks inside edited paragraphs are flattened to plain text.
 
 ## Adding a backend
 Subclass `whatsclaw.backends.base.Backend`, implement `ask(text, session_id, label)`
@@ -66,6 +84,8 @@ The Codex backend is tested against a fake `codex` executable and the documented
 - Only the account owner can chat with the agent (per WhatsApp's docs).
 - **Codex backend:** Codex cannot disable its shell tool. It runs in a read-only sandbox but may
   still read files your user account can read. Use it only with your own account.
+- Files you send are stored in `~/.whatsclaw/workspaces/`. Delete old ones yourself; WhatsClaw does not clean them up.
+- Documents you send are treated as data, but a malicious document could still try to steer the agent. Don't send files from people you don't trust.
 - Limits from the manual: 12 sends/min, 15 polls/min, 4096 characters per text message.
 
 ## Claude subscription note
