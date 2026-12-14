@@ -6,10 +6,12 @@ from dataclasses import dataclass
 
 from .docs import extract_text
 
+AUDIO_MIMES = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a",
+               "audio/aac": ".aac", "audio/amr": ".amr"}
 IMAGE_MIMES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
-SUPPORTED_KINDS = ("image", "document")
-UNSUPPORTED_HELP = ("I can read text, images (JPG/PNG/WebP) and documents "
-                    "(PDF, DOCX, TXT, MD, CSV...). Voice notes, video and stickers aren't supported yet.")
+SUPPORTED_KINDS = ("image", "document", "audio")
+UNSUPPORTED_HELP = ("I can read text, voice notes, images (JPG/PNG/WebP) and documents "
+                    "(PDF, DOCX, TXT, MD, CSV...). Video and stickers aren't supported yet.")
 
 
 @dataclass
@@ -17,7 +19,7 @@ class Attachment:
     path: str
     name: str
     mime: str
-    kind: str  # "image" | "document"
+    kind: str  # "image" | "document" | "audio"
 
 
 def safe_name(name, fallback):
@@ -31,7 +33,7 @@ def save_inbound(client, msg, folder):
     payload = msg[kind]
     data, mime = client.download_media(payload["id"])
     mime = payload.get("mime_type") or mime or "application/octet-stream"
-    fallback = f"{kind}-{int(time.time())}" + IMAGE_MIMES.get(mime, "")
+    fallback = f"{kind}-{int(time.time())}" + {**IMAGE_MIMES, **AUDIO_MIMES}.get(mime, "")
     name = safe_name(payload.get("filename"), fallback)
     if kind == "image" and not os.path.splitext(name)[1]:
         name += IMAGE_MIMES.get(mime, ".jpg")

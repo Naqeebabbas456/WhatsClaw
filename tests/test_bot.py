@@ -10,7 +10,7 @@ from whatsclaw.state import State
 class FakeClient:
     def __init__(self):
         self.sent, self.marked = [], []
-        self.media = {"m1": (b"IMGBYTES", "image/png"), "d1": (b"hello doc", "text/plain")}
+        self.media = {"a1": (b"AUDIO", "audio/ogg"), "m1": (b"IMGBYTES", "image/png"), "d1": (b"hello doc", "text/plain")}
 
     def send_document(self, to, path, filename, mime):
         if getattr(self, "fail_files", False):
@@ -110,9 +110,9 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.router.calls[1][1], [])  # files are used once
 
     def test_unsupported_types_get_help_and_reactions_are_ignored(self):
-        self.bot().process(upd(msg("a", "", typ="audio", id="x"), msg("b", "", typ="reaction", message_id="z", emoji="x")))
+        self.bot().process(upd(msg("a", "", typ="video", id="x"), msg("b", "", typ="reaction", message_id="z", emoji="x")))
         self.assertEqual(len(self.client.sent), 1)
-        self.assertIn("Voice notes", self.client.sent[0][1])
+        self.assertIn("Video and stickers", self.client.sent[0][1])
 
     def test_files_in_a_reply_are_sent_after_the_text(self):
         from whatsclaw.outbound import OutFile
@@ -128,6 +128,54 @@ class BotTest(unittest.TestCase):
         r.handle = lambda text, attachments=(): Reply("done", [OutFile("/p/a.docx", "a.docx", "m/x")])
         Bot(self.client, r, self.state, self.dir.name, now=lambda: 1010).process(upd(msg("a", "go")))
         self.assertIn("could not send it", self.client.sent[-1][1])
+
+    def voice_bot(self, transcriber):
+        self.router = FakeRouter()
+        return Bot(self.client, self.router, self.state, os.path.join(self.dir.name, "stage"),
+                   now=lambda: 1010, typing_every=3600, transcriber=transcriber)
+
+    def test_voice_note_becomes_a_request_and_echoes_what_was_heard(self):
+        class T:
+            seen = None
+
+            def transcribe(self, path):
+                T.seen = path
+                return "make it shorter"
+        self.voice_bot(T()).process(upd(msg("a", "", typ="audio", id="a1", mime_type="audio/ogg", voice=True)))
+        self.assertEqual(self.router.calls[0][0], "make it shorter")
+        self.assertIn('You said: "make it shorter"', self.client.sent[0][1])
+        self.assertIn("re:make it shorter", self.client.sent[0][1])
+        self.assertFalse(os.path.exists(T.seen))  # the audio is deleted after transcription
+
+    def test_voice_note_joins_waiting_files(self):
+        class T:
+            def transcribe(self, path):
+                return "fix this"
+        b = self.voice_bot(T())
+        b.process(upd(msg("a", "", typ="image", id="m1", mime_type="image/png")))
+        b.process(upd(msg("b", "", typ="audio", id="a1", mime_type="audio/ogg", voice=True)))
+        self.assertEqual(self.router.calls[0][0], "fix this")
+        self.assertEqual(len(self.router.calls[0][1]), 1)
+
+    def test_silent_voice_note_and_failures(self):
+        from whatsclaw.stt import TranscribeError
+
+        class Silent:
+            def transcribe(self, path):
+                return ""
+
+        class Broken:
+            def transcribe(self, path):
+                raise TranscribeError("too long")
+        self.voice_bot(Silent()).process(upd(msg("a", "", typ="audio", id="a1", mime_type="audio/ogg")))
+        self.assertIn("couldn't hear", self.client.sent[-1][1])
+        self.voice_bot(Broken()).process(upd(msg("b", "", typ="audio", id="a1", mime_type="audio/ogg")))
+        self.assertEqual(self.client.sent[-1][1], "too long")
+        self.assertEqual(self.router.calls, [])
+
+    def test_voice_note_without_transcriber_explains(self):
+        self.voice_bot(None).process(upd(msg("a", "", typ="audio", id="a1", mime_type="audio/ogg")))
+        self.assertIn("pip install", self.client.sent[-1][1])
 
     def test_offset_persists(self):
         self.state.set_offset(42)

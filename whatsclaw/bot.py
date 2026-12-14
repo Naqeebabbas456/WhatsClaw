@@ -1,9 +1,11 @@
 """The main loop: poll WhatsApp, run the router, send replies. Never dies on one bad message."""
+import os
 import sys
 import threading
 import time
 
 from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
+from .stt import TranscribeError
 from .whatsapp import iter_messages
 
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
@@ -37,8 +39,10 @@ class Typing:
 
 
 class Bot:
-    def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH):
+    def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH,
+                 transcriber=None):
         self.client, self.router, self.state, self.staging = client, router, state, staging
+        self.transcriber = transcriber
         self.waiting = {}  # sender -> files received but not yet used in a request
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
 
@@ -76,6 +80,20 @@ class Bot:
                 self.client.send_text(sender, f"Got {len(files)} file(s): {names}. "
                                               "Tell me what to do with them (add @name to pick a session).")
 
+    def transcribe(self, m):
+        """Download a voice note, transcribe it, and delete the audio afterwards."""
+        if self.transcriber is None:
+            raise TranscribeError("Voice notes are turned off or not installed. "
+                                  "On the host run: pip install -e '.[voice]'")
+        att = save_inbound(self.client, m, self.staging)
+        try:
+            return self.transcriber.transcribe(att.path)
+        finally:
+            try:
+                os.remove(att.path)
+            except OSError:
+                pass
+
     def handle_message(self, m, need_ack):
         sender, kind = m["from"], m["type"]
         if kind == "reaction":
@@ -83,20 +101,33 @@ class Bot:
         if kind not in ("text", *SUPPORTED_KINDS):
             self.client.send_text(sender, UNSUPPORTED_HELP)
             return
+        heard = None
         try:
-            if kind != "text":
-                self.waiting.setdefault(sender, []).append(save_inbound(self.client, m, self.staging))
-            text = caption_of(m)
-            if not text.strip():
-                need_ack.append(sender)
-                return
-            files, self.waiting[sender] = self.waiting.get(sender, []), []
             with Typing(self.client, m["id"], self.typing_every):
+                if kind == "audio":
+                    heard = self.transcribe(m)
+                    if not heard:
+                        self.client.send_text(sender, "I couldn't hear any speech in that voice note.")
+                        return
+                    text = heard
+                else:
+                    if kind != "text":
+                        self.waiting.setdefault(sender, []).append(save_inbound(self.client, m, self.staging))
+                    text = caption_of(m)
+                    if not text.strip():
+                        need_ack.append(sender)
+                        return
+                files, self.waiting[sender] = self.waiting.get(sender, []), []
                 reply = self.router.handle(text, files)
+        except TranscribeError as e:
+            self.client.send_text(sender, str(e))
+            return
         except Exception as e:  # noqa: BLE001  (includes subprocess timeouts)
             print("handler error:", repr(e), file=sys.stderr)
             self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
             return
+        if heard:
+            reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
             self.client.send_text(sender, reply.text)
         for f in reply.files:

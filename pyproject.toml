@@ -13,6 +13,7 @@ dependencies = ["requests>=2.31", "python-docx>=1.1", "pypdf>=4"]
 
 [project.optional-dependencies]
 api = ["anthropic>=0.40"]
+voice = ["faster-whisper>=1.0"]
 
 [project.scripts]
 whatsclaw = "whatsclaw.cli:main"
