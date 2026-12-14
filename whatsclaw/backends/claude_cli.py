@@ -1,7 +1,7 @@
 import os
-import subprocess
 import uuid
 
+from ..compat import command, run
 from .base import Backend, BackendError
 
 
@@ -16,9 +16,14 @@ class ClaudeCLIBackend(Backend):
 
     def __init__(self, system, cwd, binary="claude", timeout=180):
         self.system, self.cwd, self.binary, self.timeout = system, cwd, binary, timeout
+        # The prompt goes in a file: long text with quotes/<tags> breaks as a command-line argument on Windows.
+        os.makedirs(cwd, exist_ok=True)
+        self.prompt_file = os.path.join(cwd, "system-prompt.txt")
+        with open(self.prompt_file, "w", encoding="utf-8") as f:
+            f.write(system)
 
     def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
-        cmd = [self.binary, "-p", "--tools", "Read", "--system-prompt", self.system,
+        cmd = [*command(self.binary), "-p", "--tools", "Read", "--system-prompt-file", self.prompt_file,
                "--disable-slash-commands"]
         if session_id:
             cmd += ["--resume", session_id]
@@ -31,8 +36,7 @@ class ClaudeCLIBackend(Backend):
         hints = [os.path.relpath(a.path, work) for a in attachments if a.kind == "image" or a.mime == "application/pdf"]
         if hints:
             text += "\n\nView these files with the Read tool: " + ", ".join(hints)
-        r = subprocess.run(cmd, input=text, capture_output=True, text=True,
-                           timeout=self.timeout, cwd=work)
+        r = run(cmd, text, work, self.timeout)
         if r.returncode != 0:
             raise BackendError(r.stderr[:300])
         return r.stdout.strip(), session_id

@@ -4,6 +4,7 @@ import re
 import time
 from dataclasses import dataclass
 
+from .compat import safe_component
 from .docs import extract_text
 
 AUDIO_MIMES = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a",
@@ -23,8 +24,8 @@ class Attachment:
 
 
 def safe_name(name, fallback):
-    name = os.path.basename(name or "") or fallback
-    return re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:80] or fallback
+    name = re.split(r"[\\/]", name or "")[-1] or fallback  # both separators: senders may use either
+    return safe_component(re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:80], fallback)
 
 
 def save_inbound(client, msg, folder):

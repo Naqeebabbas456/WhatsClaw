@@ -9,7 +9,7 @@ class SessionStore:
 
     def _load(self):
         try:
-            with open(self.path) as f:
+            with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
@@ -20,7 +20,7 @@ class SessionStore:
     def _save(self, data):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp, self.path)
 

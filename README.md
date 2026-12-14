@@ -21,6 +21,10 @@ the agent backend you choose.
   `cv-updated.docx` with your original layout and styles kept (only the edited paragraphs change).
   A PDF (or any other document) comes back as an editable `.docx`. The agent can also send new
   `.docx`, `.md`, `.txt`, `.csv` or `.json` files.
+- **Voice notes.** Send a voice note and it is transcribed on your own machine with
+  [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (no API key, audio is deleted right
+  after). The reply starts with `You said: "..."` so you can spot mistakes. A voice note acts like a typed
+  message and follows your last session. The first run downloads the model (about 150 MB for `base`).
 - **Reliable replies.** Errors and timeouts never stop the bot; the poll position is saved, so
   messages sent while it was down are answered after a restart (up to 15 minutes old, see below).
 - Pluggable backends:
@@ -32,18 +36,23 @@ the agent backend you choose.
 | `codex-cli` | The `codex` CLI (`codex login` or `CODEX_API_KEY`) | Read-only sandbox, **cannot be fully disabled** |
 
 ## Setup
+Works on **macOS, Linux and Windows** (Python 3.9+). Tests run on all three in CI (`.github/workflows/ci.yml`).
+
 1. In WhatsApp: Settings > Agents > Create an agent, then open the agent's chat >
    Chat info > API key. Copy it.
-2. Install:
-   ```
-   python3 -m venv .venv
-   .venv/bin/pip install -e .          # add ".[api]" for the Anthropic API backend
-   ```
-3. Run (a leading space keeps the key out of shell history):
-   ```
-    export WHATSAPP_AGENT_TOKEN='your-agent-key'
-   .venv/bin/whatsclaw                  # or: .venv/bin/python -m whatsclaw
-   ```
+2. Install a backend CLI and sign in: [Claude Code](https://code.claude.com) (`claude`) and/or
+   Codex (`codex login`). Or use an Anthropic API key instead.
+3. Install WhatsClaw (add `[voice]` for voice notes, `[api]` for the Anthropic API backend):
+
+   | | macOS / Linux (bash, zsh) | Windows (PowerShell) |
+   |---|---|---|
+   | Create env | `python3 -m venv .venv` | `py -m venv .venv` |
+   | Install | `.venv/bin/pip install -e ".[voice]"` | `.venv\Scripts\pip install -e ".[voice]"` |
+   | Set key | ` export WHATSAPP_AGENT_TOKEN='your-key'` | `$env:WHATSAPP_AGENT_TOKEN='your-key'` |
+   | Run | `.venv/bin/whatsclaw` | `.venv\Scripts\whatsclaw` |
+
+   (On macOS/Linux a leading space keeps the key out of shell history. In Windows `cmd.exe` use
+   `set WHATSAPP_AGENT_TOKEN=your-key`.)
 4. Message your agent: `@work remember the code is BLUE-7`, then `what's the code?`.
 
 ### Configuration (environment variables)
@@ -53,6 +62,9 @@ the agent backend you choose.
 | `WHATSCLAW_BACKEND` | `claude-cli`, `anthropic-api` or `codex-cli`. |
 | `WHATSCLAW_MODEL` | Optional model id for the API and Codex backends. |
 | `ANTHROPIC_API_KEY` | Enables the `anthropic-api` backend by default. |
+| `WHATSCLAW_STT` | `off` disables voice notes. |
+| `WHATSCLAW_STT_MODEL` | Whisper model: `tiny`, `base` (default), `small`, `medium`... Bigger is more accurate and slower. |
+| `WHATSCLAW_STT_LANGUAGE` | Force a language code like `en` or `ur` (default: auto-detect). |
 | `WHATSCLAW_MAX_AGE_SECONDS` | Ignore messages older than this after a restart (default `900`). |
 | `WHATSCLAW_HOME` | Data folder (default `~/.whatsclaw`): `sessions.json`, `state.json`, `workspaces/<session>/{inbox,outbox}`. |
 
@@ -64,7 +76,7 @@ A session belongs to the backend that created it; switch backends with a new `@n
 - Send three photos of a whiteboard, then `@notes turn these into a checklist`.
 
 Limits: images up to 5 MB and documents up to 16 MB (WhatsApp limits), 12 messages per minute.
-Not supported yet: voice notes, video, stickers, XLSX/PPTX, PDF output, DOCX comments/tracked
+Not supported yet: video, stickers, XLSX/PPTX, PDF output, DOCX comments/tracked
 changes, and hyperlinks inside edited paragraphs are flattened to plain text.
 
 ## Adding a backend
@@ -75,7 +87,7 @@ returning `(reply, session_id)`, and register it in `whatsclaw/backends/__init__
 ```
 .venv/bin/python -m unittest
 ```
-The Codex backend is tested against a fake `codex` executable and the documented
+Run on any OS. The Codex backend is tested against a fake `codex` program and the documented
 `--json` event format; run it against a real, logged-in Codex before relying on it.
 
 ## Security and privacy

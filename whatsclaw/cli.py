@@ -31,6 +31,9 @@ def _preload(transcriber):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles default to a legacy code page
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     token = os.environ.get("WHATSAPP_AGENT_TOKEN")
     if not token:
         sys.exit("Set WHATSAPP_AGENT_TOKEN (WhatsApp > Settings > Agents > your agent > Chat info > API key).")

@@ -1,7 +1,7 @@
 import json
 import os
-import subprocess
 
+from ..compat import command, run
 from .base import Backend, BackendError
 
 REPLY_TYPES = ("agent_message", "assistant_message")
@@ -49,16 +49,15 @@ class CodexCLIBackend(Backend):
                 extra += ["-i", os.path.abspath(a.path)]
         if session_id:
             # `-i` takes several values, so it must be followed by another flag, never by "-".
-            cmd = [self.binary, "exec", "resume", session_id, *extra, "--json", "--skip-git-repo-check",
-                   "-c", 'sandbox_mode="read-only"', "-"]
+            cmd = [*command(self.binary), "exec", "resume", session_id, *extra, "--json", "--skip-git-repo-check",
+                   "-c", "sandbox_mode=read-only", "-"]
             prompt = text
         else:
-            cmd = [self.binary, "exec", *extra, "--json", "--skip-git-repo-check",
+            cmd = [*command(self.binary), "exec", *extra, "--json", "--skip-git-repo-check",
                    "--sandbox", "read-only", "-"]
             # Codex has no system-prompt flag, so the persona rides on the first message.
             prompt = f"{self.system}\nDo not run shell commands or read files; just answer.\n\nUser: {text}"
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                           timeout=self.timeout, cwd=workdir or self.cwd)
+        r = run(cmd, prompt, workdir or self.cwd, self.timeout)
         thread_id, reply = parse_events(r.stdout)
         if r.returncode != 0 or reply is None:
             raise BackendError((r.stderr or "codex returned no reply")[:300])

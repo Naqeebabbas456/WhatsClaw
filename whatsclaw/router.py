@@ -11,6 +11,7 @@ import re
 import shutil
 from dataclasses import dataclass, field
 
+from .compat import safe_component
 from .media import compose_prompt
 from .outbound import materialize
 
@@ -28,7 +29,7 @@ class Router:
         self.store, self.backend, self.workspaces = store, backend, workspaces
 
     def workspace(self, name):
-        return os.path.join(self.workspaces, name)
+        return os.path.join(self.workspaces, safe_component(name))
 
     def handle(self, text, attachments=()):
         t = text.strip()

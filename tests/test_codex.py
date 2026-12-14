@@ -1,6 +1,6 @@
 import json
 import os
-import stat
+import sys
 import tempfile
 import unittest
 
@@ -36,14 +36,12 @@ class FakeCodexTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.log = os.path.join(self.dir.name, "log.txt")
         self.bin = os.path.join(self.dir.name, "codex")
-        with open(self.bin, "w") as f:
-            f.write("#!/bin/sh\n"
-                    f"echo \"$@\" >> '{self.log}'\n"
-                    f"cat >> '{self.log}'\n"
-                    "echo '{\"type\":\"thread.started\",\"thread_id\":\"T-9\"}'\n"
-                    "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"pong\"}}'\n")
-        os.chmod(self.bin, os.stat(self.bin).st_mode | stat.S_IXUSR)
-        self.b = CodexCLIBackend("SYS", cwd=self.dir.name, binary=self.bin)
+        with open(self.bin, "w") as f:  # a Python script, so this runs on Windows too
+            f.write("import sys\n"
+                    f"open({self.log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n' + sys.stdin.read())\n"
+                    "print('{\"type\":\"thread.started\",\"thread_id\":\"T-9\"}')\n"
+                    "print('{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"pong\"}}')\n")
+        self.b = CodexCLIBackend("SYS", cwd=self.dir.name, binary=[sys.executable, self.bin])
 
     def tearDown(self):
         self.dir.cleanup()
@@ -55,7 +53,7 @@ class FakeCodexTest(unittest.TestCase):
         log = open(self.log).read()
         self.assertIn("exec --json --skip-git-repo-check --sandbox read-only -", log)
         self.assertIn("exec resume T-9 --json", log)
-        self.assertIn("sandbox_mode=\"read-only\"", log)
+        self.assertIn("sandbox_mode=read-only", log)
         self.assertIn("SYS", log)          # persona sent on the first message
         self.assertEqual(log.count("SYS"), 1)  # but not repeated on resume
 

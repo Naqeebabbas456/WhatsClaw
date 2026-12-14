@@ -9,7 +9,7 @@ class State:
     def __init__(self, path):
         self.path = path
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 d = json.load(f)
         except (OSError, ValueError):
             d = {}
@@ -30,6 +30,6 @@ class State:
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"offset": self.offset, "handled": self.handled}, f)
         os.replace(tmp, self.path)
