@@ -1,6 +1,7 @@
 import threading
 import time
 import unittest
+import unittest.mock
 
 from whatsclaw.bot import Bot
 from whatsclaw.config import ConfigError, parse_config
@@ -39,6 +40,7 @@ def wait_for(cond, timeout=3):
 
 def supervisor(cfg, build, **kw):
     lines = []
+    kw.setdefault("locks", False)
     sup = Supervisor(cfg, "/nowhere", build=build, transcriber_factory=lambda d, log=None: None, env=ENV,
                      backoff=(0.01, 0.05), out=lines.append, **kw)
     return sup, lines
@@ -151,7 +153,7 @@ class SupervisorTests(unittest.TestCase):
 
     def test_run_only_named_agents(self):
         sup, _ = supervisor(make_cfg(3), lambda a, d, h, **kw: FakeBot(kw["stop"]))
-        sup2 = Supervisor(make_cfg(3), "/x", names=["a2"], build=lambda a, d, h, **kw: FakeBot(kw["stop"]),
+        sup2 = Supervisor(make_cfg(3), "/x", names=["a2"], locks=False, build=lambda a, d, h, **kw: FakeBot(kw["stop"]),
                           transcriber_factory=lambda d, log=None: None, env=ENV, out=lambda l: None)
         self.assertEqual([a.name for a in sup2.agents], ["a2"])
         with self.assertRaises(ConfigError):
@@ -193,6 +195,41 @@ class SupervisorTests(unittest.TestCase):
         [t.start() for t in ts]
         [t.join() for t in ts]
         self.assertEqual(peak[0], 2)
+
+
+class LockAndDescribeTests(unittest.TestCase):
+    def make(self, home, **kw):
+        return Supervisor(make_cfg(2), home, build=lambda a, d, h, **k: FakeBot(k["stop"]),
+                          transcriber_factory=lambda d, log=None: None, env=ENV, backoff=(0.01, 0.05),
+                          out=kw.pop("out", lambda l: None), **kw)
+
+    def test_a_second_process_cannot_run_the_same_agent(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            first = self.make(home)
+            self.assertEqual(first.start(), 2)
+            lines = []
+            second = self.make(home, out=lines.append, lock_wait=0)
+            self.assertEqual(second.start(), 0)  # both agents are locked by `first`
+            self.assertEqual(second.snapshot()["a0"].state, "disabled")
+            self.assertIn("already running", second.snapshot()["a0"].detail)
+            self.assertIn("pid", second.snapshot()["a0"].detail)
+            first.shutdown()
+            first.wait()
+            third = self.make(home)  # the first one released its locks, so now it works
+            self.assertEqual(third.start(), 2)
+            third.shutdown()
+            third.wait()
+
+    def test_describe_lists_agents_and_marks_this_chat(self):
+        sup, _ = supervisor(make_cfg(2), lambda a, d, h, **kw: FakeBot(kw["stop"]))
+        sup.start()
+        self.assertTrue(wait_for(lambda: all(s.state == "running" for s in sup.snapshot().values())))
+        text = sup.describe("a1")
+        self.assertIn("- a0 (claude-cli): running\n", text + "\n")
+        self.assertIn("- a1 (claude-cli): running  <- this chat", text)
+        sup.shutdown()
+        sup.wait()
 
 
 class FakeClient:

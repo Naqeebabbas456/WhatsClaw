@@ -39,7 +39,7 @@ def make_transcriber(defaults, log=None):
     return transcriber
 
 
-def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None, **bot_options):
+def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None, about=None, **bot_options):
     """`bot_options` (log, limiter, stop) are passed straight to Bot."""
     data = agent_dir(home, agent.name)
     os.makedirs(data, exist_ok=True)
@@ -49,7 +49,7 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")
-    router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces)
+    router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about)
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, **bot_options)

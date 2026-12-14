@@ -5,6 +5,8 @@
   message         -> continue the most recently used session
   !sessions       -> list sessions
   !forget name    -> stop resuming a session
+  !agents         -> list the agents running on this host
+  !help           -> list these commands
 """
 import os
 import re
@@ -20,6 +22,13 @@ from .replay import History
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
 
 
+HELP = ("@name message - use (or create) the session called name\n"
+        "message - continue the last session you used\n"
+        "!sessions - list your sessions\n"
+        "!forget name - stop resuming a session\n"
+        "!agents - list the agents on this host")
+
+
 @dataclass
 class Reply:
     text: str
@@ -27,8 +36,9 @@ class Reply:
 
 
 class Router:
-    def __init__(self, store, backend, workspaces):
+    def __init__(self, store, backend, workspaces, about=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
+        self.about = about  # callable returning the text for !agents
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
@@ -41,6 +51,10 @@ class Router:
             return Reply(f"Sessions: {names}\nCurrent: @{self.store.last}\n"
                     f"Backend: {self.backend.name}\n"
                     "Use '@name message' to switch or create one.")
+        if low == "!agents":
+            return Reply(self.about() if self.about else f"Backend: {self.backend.name}")
+        if low == "!help":
+            return Reply(HELP)
         if low.startswith("!forget "):
             name = t.split(None, 1)[1].lstrip("@").lower()
             self.store.forget(name)

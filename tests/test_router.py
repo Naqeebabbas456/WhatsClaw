@@ -83,6 +83,20 @@ class RouterTest(unittest.TestCase):
         self.assertIn("CV TEXT", self.backend.calls[-1][0])  # document text reaches the model
         self.assertEqual(self.backend.last["workdir"], os.path.join(self.dir.name, "ws", "work"))
 
+    def test_agents_command_uses_the_provided_description(self):
+        r = Router(self.store, self.backend, os.path.join(self.dir.name, "ws"), about=lambda: "Agents on this host:\n- x")
+        self.assertEqual(r.handle("!agents").text, "Agents on this host:\n- x")
+        self.assertEqual(r.handle("!AGENTS").text, "Agents on this host:\n- x")
+        self.assertEqual(self.backend.calls, [])  # commands never reach the AI
+
+    def test_agents_command_without_a_supervisor_names_the_backend(self):
+        self.assertIn("fake", self.router.handle("!agents").text)
+
+    def test_help_lists_the_commands(self):
+        text = self.router.handle("!help").text
+        for word in ("@name", "!sessions", "!forget", "!agents"):
+            self.assertIn(word, text)
+
     def test_backend_mismatch_is_reported(self):
         self.store.put("work", "other-backend", "x")
         self.assertIn("other-backend", self.router.handle("@work hi").text)

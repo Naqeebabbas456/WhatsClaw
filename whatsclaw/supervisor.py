@@ -13,7 +13,8 @@ import threading
 import time
 from dataclasses import dataclass
 
-from .config import ConfigError, resolve_token
+from .config import ConfigError, agent_dir, resolve_token
+from .locks import AgentLock
 from .runtime import build_bot, make_transcriber
 from .whatsapp import AuthError
 
@@ -30,7 +31,7 @@ class Status:
 
 class Supervisor:
     def __init__(self, cfg, home, names=None, build=build_bot, transcriber_factory=make_transcriber,
-                 env=os.environ, backoff=(5, 300), stable_after=60, clock=time.monotonic, out=None):
+                 env=os.environ, backoff=(5, 300), stable_after=60, clock=time.monotonic, out=None, locks=True, lock_wait=1.0):
         self.cfg, self.home, self.build, self.env = cfg, home, build, env
         self.transcriber_factory = transcriber_factory
         self.backoff, self.stable_after, self.clock = backoff, stable_after, clock
@@ -38,6 +39,7 @@ class Supervisor:
         self.stop = threading.Event()
         self.status = {a.name: Status() for a in self.agents}
         self.threads = []
+        self.use_locks, self.locks, self.lock_wait = locks, {}, lock_wait
         self._out = out or (lambda line: print(line, file=sys.stderr, flush=True))
         self._lock = threading.Lock()
         self.limiter = threading.BoundedSemaphore(max(1, int(cfg.defaults.get("max_parallel", 3))))
@@ -78,6 +80,15 @@ class Supervisor:
                 self._disable(agent.name, f"uses the same API key as agent {seen[digest]!r}. Each agent "
                                           "needs its own key; two pollers on one key keep replacing each other")
                 continue
+            if self.use_locks:
+                lock = AgentLock(os.path.join(agent_dir(self.home, agent.name), "run.lock"))
+                if not lock.acquire(wait=self.lock_wait):
+                    pid = AgentLock.holder(lock.path)
+                    self._disable(agent.name, "already running in another WhatsClaw process"
+                                              + (f" (pid {pid})" if pid else "") + ". Two pollers on one key keep "
+                                              "replacing each other, so this one stays off")
+                    continue
+                self.locks[agent.name] = lock
             seen[digest] = agent.name
             runnable.append(agent)
         transcriber = None
@@ -93,6 +104,16 @@ class Supervisor:
 
     def shutdown(self):
         self.stop.set()
+
+    def describe(self, current=None):
+        """Text for the `!agents` chat command: every agent on this host and what it is doing."""
+        lines = ["Agents on this host:"]
+        for agent in self.agents:
+            st = self.snapshot()[agent.name]
+            extra = f", account {agent.account}" if agent.account else ""
+            here = "  <- this chat" if agent.name == current else ""
+            lines.append(f"- {agent.name} ({agent.backend}{extra}): {st.state}{here}")
+        return "\n".join(lines)
 
     def wait(self, poll=0.5):
         """Block until every worker has finished (Ctrl+C asks them to stop)."""
@@ -125,7 +146,8 @@ class Supervisor:
             try:
                 bot = self.build(agent, self.cfg.defaults, self.home, transcriber=transcriber, env=self.env,
                                  warn=lambda m: self.log(name, "WARNING: " + m),
-                                 log=lambda m: self.log(name, m), limiter=self.limiter, stop=self.stop)
+                                 log=lambda m: self.log(name, m), limiter=self.limiter, stop=self.stop,
+                                 about=lambda: self.describe(name))
             except (ConfigError, ValueError, ImportError) as e:  # settings problems: retrying can't help
                 self._disable(name, str(e))
                 return
@@ -148,3 +170,5 @@ class Supervisor:
                 continue
             break  # bot.run() returned: asked to stop
         self._set(name, "stopped")
+        if name in self.locks:
+            self.locks[name].release()
