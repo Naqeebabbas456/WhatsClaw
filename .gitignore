@@ -7,3 +7,5 @@ sessions.json
 *.egg-info/
 build/
 dist/
+keys/
+*.key

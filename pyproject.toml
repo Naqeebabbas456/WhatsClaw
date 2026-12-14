@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whatsclaw"
-version = "0.2.0"
-description = "Chat with AI coding agents (Claude, Codex) from your personal WhatsApp"
+version = "0.3.0"
+description = "Chat with many AI agents (Claude, Codex, any CLI) from your personal WhatsApp"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
