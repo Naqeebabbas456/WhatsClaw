@@ -16,6 +16,7 @@ BUILTIN = {
     "claude-cli": "whatsclaw.backends.claude_cli:ClaudeCLIBackend",
     "anthropic-api": "whatsclaw.backends.anthropic_api:AnthropicAPIBackend",
     "codex-cli": "whatsclaw.backends.codex_cli:CodexCLIBackend",
+    "command": "whatsclaw.backends.command:CommandBackend",
 }
 NAMES = tuple(BUILTIN)
 
