@@ -1,4 +1,5 @@
 """The main loop: poll WhatsApp, run the router, send replies. Never dies on one bad message."""
+import contextlib
 import os
 import sys
 import threading
@@ -6,16 +7,21 @@ import time
 
 from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
 from .stt import TranscribeError
-from .whatsapp import iter_messages
+from .whatsapp import AuthError, PollConflict, iter_messages
 
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
+CONFLICT_WAIT = 30   # seconds to back off when another poller owns this key
+
+
+def _stderr(message):
+    print(message, file=sys.stderr)
 
 
 class Typing:
     """Keeps the typing indicator alive while a slow reply is being produced."""
 
-    def __init__(self, client, message_id, every=TYPING_REFRESH):
-        self.client, self.message_id, self.every = client, message_id, every
+    def __init__(self, client, message_id, every=TYPING_REFRESH, log=_stderr):
+        self.client, self.message_id, self.every, self.log = client, message_id, every, log
         self._stop = threading.Event()
 
     def __enter__(self):
@@ -31,7 +37,7 @@ class Typing:
         try:
             self.client.mark_read(self.message_id)
         except Exception as e:  # noqa: BLE001
-            print("typing indicator failed:", e, file=sys.stderr)
+            self.log(f"typing indicator failed: {e}")
 
     def _run(self):
         while not self._stop.wait(self.every):
@@ -40,19 +46,29 @@ class Typing:
 
 class Bot:
     def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH,
-                 transcriber=None):
+                 transcriber=None, log=_stderr, limiter=None, stop=None, conflict_wait=CONFLICT_WAIT):
         self.client, self.router, self.state, self.staging = client, router, state, staging
         self.transcriber = transcriber
+        self.log = log
+        self.limiter = limiter or contextlib.nullcontext()  # shared cap on simultaneous AI calls
+        self.stop = stop or threading.Event()
+        self.conflict_wait = conflict_wait
         self.waiting = {}  # sender -> files received but not yet used in a request
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
 
     def run(self):
-        while True:
+        while not self.stop.is_set():
             try:
                 update = self.client.poll(self.state.offset)
+            except AuthError:
+                raise  # the key is bad: retrying is pointless, the supervisor disables this agent
+            except PollConflict as e:
+                self.log(f"WARNING: {e}. Waiting {self.conflict_wait}s; stop the other process or fix the duplicate key.")
+                self.stop.wait(self.conflict_wait)
+                continue
             except Exception as e:  # noqa: BLE001
-                print("poll error:", e, file=sys.stderr)
-                time.sleep(5)
+                self.log(f"poll error: {e}")
+                self.stop.wait(5)
                 continue
             if update is None:
                 continue
@@ -70,7 +86,7 @@ class Bot:
             except ValueError:
                 age = 0
             if age > self.max_age:
-                print(f"skipping old message ({int(age)}s old)", file=sys.stderr)
+                self.log(f"skipping old message ({int(age)}s old)")
                 continue
             self.handle_message(m, need_ack)
         for sender in need_ack:
@@ -103,7 +119,7 @@ class Bot:
             return
         heard = None
         try:
-            with Typing(self.client, m["id"], self.typing_every):
+            with Typing(self.client, m["id"], self.typing_every, self.log):
                 if kind == "audio":
                     heard = self.transcribe(m)
                     if not heard:
@@ -118,12 +134,13 @@ class Bot:
                         need_ack.append(sender)
                         return
                 files, self.waiting[sender] = self.waiting.get(sender, []), []
-                reply = self.router.handle(text, files)
+                with self.limiter:
+                    reply = self.router.handle(text, files)
         except TranscribeError as e:
             self.client.send_text(sender, str(e))
             return
         except Exception as e:  # noqa: BLE001  (includes subprocess timeouts)
-            print("handler error:", repr(e), file=sys.stderr)
+            self.log(f"handler error: {e!r}")
             self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
             return
         if heard:
@@ -134,5 +151,5 @@ class Bot:
             try:
                 self.client.send_document(sender, f.path, f.name, f.mime)
             except Exception as e:  # noqa: BLE001
-                print("file send failed:", repr(e), file=sys.stderr)
+                self.log(f"file send failed: {e!r}")
                 self.client.send_text(sender, f"I made {f.name} but could not send it ({type(e).__name__}).")

@@ -9,6 +9,14 @@ BASE = "https://api.whatsapp.com/agent/v1"
 MAX_TEXT = 4000  # API limit is 4096 characters per text message
 
 
+class AuthError(RuntimeError):
+    """WhatsApp rejected this agent's API key (revoked, rotated or mistyped). Retrying won't help."""
+
+
+class PollConflict(RuntimeError):
+    """Another poller is using the same key (HTTP 409): a second WhatsClaw, or two agents sharing a key."""
+
+
 class AgentClient:
     def __init__(self, token, base=BASE, session=None):
         self.base = base
@@ -23,6 +31,11 @@ class AgentClient:
         r = self.http.get(f"{self.base}/updates", params=params, timeout=timeout + 35)
         if r.status_code == 204:
             return None
+        if r.status_code in (400, 401):  # we only send integer parameters, so 400 means an invalid key
+            raise AuthError(f"WhatsApp rejected the API key (HTTP {r.status_code}). "
+                            "Generate a new key in Chat info > API key and update this agent.")
+        if r.status_code == 409:
+            raise PollConflict("another process is already polling with this key")
         if r.status_code == 429:
             time.sleep(15)
             return None
