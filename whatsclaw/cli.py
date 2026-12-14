@@ -3,6 +3,7 @@ import os
 import sys
 
 from .backends import make_backend
+from .outbound import PROTOCOL
 from .bot import Bot
 from .router import Router
 from .sessions import SessionStore
@@ -14,7 +15,7 @@ SYSTEM = (
     "Keep replies short and plain text (no markdown tables). "
     "Never ask the user for passwords or sensitive data: this chat is not end-to-end encrypted. "
     "Always give your complete final answer in ONE message. Never say you will get back to the user "
-    "or are 'working on it': you cannot send a second message later."
+    "or are 'working on it': you cannot send a second message later. " + PROTOCOL
 )
 
 

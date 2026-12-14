@@ -12,6 +12,11 @@ class FakeClient:
         self.sent, self.marked = [], []
         self.media = {"m1": (b"IMGBYTES", "image/png"), "d1": (b"hello doc", "text/plain")}
 
+    def send_document(self, to, path, filename, mime):
+        if getattr(self, "fail_files", False):
+            raise OSError("nope")
+        self.sent.append((to, f"FILE:{filename}:{mime}"))
+
     def download_media(self, media_id):
         return self.media[media_id]
 
@@ -108,6 +113,21 @@ class BotTest(unittest.TestCase):
         self.bot().process(upd(msg("a", "", typ="audio", id="x"), msg("b", "", typ="reaction", message_id="z", emoji="x")))
         self.assertEqual(len(self.client.sent), 1)
         self.assertIn("Voice notes", self.client.sent[0][1])
+
+    def test_files_in_a_reply_are_sent_after_the_text(self):
+        from whatsclaw.outbound import OutFile
+        self.router = FakeRouter()
+        self.router.handle = lambda text, attachments=(): Reply("done", [OutFile("/p/a.docx", "a.docx", "m/x")])
+        Bot(self.client, self.router, self.state, self.dir.name, now=lambda: 1010).process(upd(msg("a", "go")))
+        self.assertEqual(self.client.sent, [("user:1", "done"), ("user:1", "FILE:a.docx:m/x")])
+
+    def test_failed_file_upload_tells_the_user(self):
+        from whatsclaw.outbound import OutFile
+        self.client.fail_files = True
+        r = FakeRouter()
+        r.handle = lambda text, attachments=(): Reply("done", [OutFile("/p/a.docx", "a.docx", "m/x")])
+        Bot(self.client, r, self.state, self.dir.name, now=lambda: 1010).process(upd(msg("a", "go")))
+        self.assertIn("could not send it", self.client.sent[-1][1])
 
     def test_offset_persists(self):
         self.state.set_offset(42)

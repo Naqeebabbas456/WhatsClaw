@@ -12,6 +12,7 @@ import shutil
 from dataclasses import dataclass, field
 
 from .media import compose_prompt
+from .outbound import materialize
 
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
 
@@ -72,4 +73,5 @@ class Router:
         text, new_id = self.backend.ask(compose_prompt(body, moved), sid, label=f"whatsclaw-{name}",
                                         attachments=moved, workdir=work)
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply
-        return Reply(text)
+        clean, files = materialize(text, os.path.join(work, "outbox"), moved)
+        return Reply(clean, files)

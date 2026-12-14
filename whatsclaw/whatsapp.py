@@ -1,4 +1,5 @@
 """Thin client for the WhatsApp Agent Platform API (personal agents)."""
+import os
 import sys
 import time
 
@@ -53,6 +54,20 @@ class AgentClient:
         r = self.http.get(info["url"], timeout=120)
         r.raise_for_status()
         return r.content, info.get("mime_type")
+
+    def send_document(self, to, path, filename, mime):
+        """Upload a file (<=16 MB) and send it as a WhatsApp document."""
+        if os.path.getsize(path) > 16 * 1024 * 1024:
+            raise ValueError("file too large to send (16 MB limit)")
+        with open(path, "rb") as f:
+            up = self.http.post(f"{self.base}/media", data={"messaging_product": "whatsapp", "type": mime},
+                                files={"file": (filename, f, mime)}, timeout=120)
+        up.raise_for_status()
+        r = self.http.post(f"{self.base}/messages",
+                           json={"messaging_product": "whatsapp", "to": to, "type": "document",
+                                 "document": {"id": up.json()["id"], "filename": filename}},
+                           timeout=60)
+        r.raise_for_status()
 
     def mark_read(self, message_id, typing=True):
         body = {"messaging_product": "whatsapp", "status": "read", "message_id": message_id}

@@ -97,4 +97,11 @@ class Bot:
             print("handler error:", repr(e), file=sys.stderr)
             self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
             return
-        self.client.send_text(sender, reply.text)
+        if reply.text:
+            self.client.send_text(sender, reply.text)
+        for f in reply.files:
+            try:
+                self.client.send_document(sender, f.path, f.name, f.mime)
+            except Exception as e:  # noqa: BLE001
+                print("file send failed:", repr(e), file=sys.stderr)
+                self.client.send_text(sender, f"I made {f.name} but could not send it ({type(e).__name__}).")
