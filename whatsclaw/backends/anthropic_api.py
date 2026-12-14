@@ -1,3 +1,4 @@
+import base64
 import uuid
 
 from .base import Backend, BackendError
@@ -15,10 +16,16 @@ class AnthropicAPIBackend(Backend):
         self.system, self.model, self.max_turns = system, model, max_turns
         self.history = {}
 
-    def ask(self, text, session_id=None, label=None):
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         session_id = session_id or str(uuid.uuid4())
         h = self.history.setdefault(session_id, [])
-        h.append({"role": "user", "content": text})
+        blocks = []
+        for a in attachments:
+            if a.kind == "image" and a.mime in ("image/jpeg", "image/png", "image/gif", "image/webp"):
+                with open(a.path, "rb") as f:
+                    data = base64.b64encode(f.read()).decode()
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": a.mime, "data": data}})
+        h.append({"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text})
         del h[:-self.max_turns]
         try:
             resp = self.client.messages.create(model=self.model, max_tokens=1000,

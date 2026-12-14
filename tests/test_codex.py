@@ -59,6 +59,12 @@ class FakeCodexTest(unittest.TestCase):
         self.assertIn("SYS", log)          # persona sent on the first message
         self.assertEqual(log.count("SYS"), 1)  # but not repeated on resume
 
+    def test_images_are_passed_with_dash_i_before_a_flag(self):
+        from whatsclaw.media import Attachment
+        img = Attachment(path="/tmp/x.png", name="x.png", mime="image/png", kind="image")
+        self.b.ask("look", None, attachments=[img])
+        self.assertIn("-i /tmp/x.png --json", open(self.log).read())
+
 
 if __name__ == "__main__":
     unittest.main()

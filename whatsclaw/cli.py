@@ -30,7 +30,8 @@ def main():
     if backend.name == "codex-cli":
         print("WARNING: Codex cannot disable its shell tool. It runs read-only but may be able to "
               "read files your user can read. Use only with your own WhatsApp account.", file=sys.stderr)
-    router = Router(SessionStore(os.path.join(home, "sessions.json")), backend)
+    workspaces = os.path.join(home, "workspaces")
+    router = Router(SessionStore(os.path.join(home, "sessions.json")), backend, workspaces)
     client = AgentClient(token)
     state = State(os.path.join(home, "state.json"))
     max_age = int(os.environ.get("WHATSCLAW_MAX_AGE_SECONDS", "900"))
@@ -38,7 +39,7 @@ def main():
     # First ever run: no saved offset = only NEW messages. After that we resume where we
     # stopped, so messages that arrived while the program was down still get answered
     # (messages older than WHATSCLAW_MAX_AGE_SECONDS are skipped).
-    Bot(client, router, state, max_age=max_age).run()
+    Bot(client, router, state, os.path.join(workspaces, "_incoming"), max_age=max_age).run()
 
 
 if __name__ == "__main__":

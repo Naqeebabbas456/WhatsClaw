@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 
 from .base import Backend, BackendError
@@ -41,19 +42,23 @@ class CodexCLIBackend(Backend):
         self.system, self.cwd, self.binary = system, cwd, binary
         self.model, self.timeout = model, timeout
 
-    def ask(self, text, session_id=None, label=None):
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
         extra = ["-m", self.model] if self.model else []
+        for a in attachments:
+            if a.kind == "image":
+                extra += ["-i", os.path.abspath(a.path)]
         if session_id:
-            cmd = [self.binary, "exec", "resume", session_id, "--json", "--skip-git-repo-check",
-                   "-c", 'sandbox_mode="read-only"', *extra, "-"]
+            # `-i` takes several values, so it must be followed by another flag, never by "-".
+            cmd = [self.binary, "exec", "resume", session_id, *extra, "--json", "--skip-git-repo-check",
+                   "-c", 'sandbox_mode="read-only"', "-"]
             prompt = text
         else:
-            cmd = [self.binary, "exec", "--json", "--skip-git-repo-check",
-                   "--sandbox", "read-only", *extra, "-"]
+            cmd = [self.binary, "exec", *extra, "--json", "--skip-git-repo-check",
+                   "--sandbox", "read-only", "-"]
             # Codex has no system-prompt flag, so the persona rides on the first message.
             prompt = f"{self.system}\nDo not run shell commands or read files; just answer.\n\nUser: {text}"
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                           timeout=self.timeout, cwd=self.cwd)
+                           timeout=self.timeout, cwd=workdir or self.cwd)
         thread_id, reply = parse_events(r.stdout)
         if r.returncode != 0 or reply is None:
             raise BackendError((r.stderr or "codex returned no reply")[:300])

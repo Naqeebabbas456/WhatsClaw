@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 
+from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
 from .whatsapp import iter_messages
 
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
@@ -36,8 +37,9 @@ class Typing:
 
 
 class Bot:
-    def __init__(self, client, router, state, max_age=900, now=time.time, typing_every=TYPING_REFRESH):
-        self.client, self.router, self.state = client, router, state
+    def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH):
+        self.client, self.router, self.state, self.staging = client, router, state, staging
+        self.waiting = {}  # sender -> files received but not yet used in a request
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
 
     def run(self):
@@ -54,6 +56,7 @@ class Bot:
             self.state.set_offset(update["next_offset"])
 
     def process(self, update):
+        need_ack = []  # senders who sent files without any text
         for m in iter_messages(update):
             if self.state.seen(m["id"]):
                 continue
@@ -65,17 +68,33 @@ class Bot:
             if age > self.max_age:
                 print(f"skipping old message ({int(age)}s old)", file=sys.stderr)
                 continue
-            self.handle_message(m)
+            self.handle_message(m, need_ack)
+        for sender in need_ack:
+            files = self.waiting.get(sender)
+            if files:
+                names = ", ".join(a.name for a in files)
+                self.client.send_text(sender, f"Got {len(files)} file(s): {names}. "
+                                              "Tell me what to do with them (add @name to pick a session).")
 
-    def handle_message(self, m):
-        sender = m["from"]
-        if m["type"] != "text":
-            self.client.send_text(sender, "I can only read text messages for now.")
+    def handle_message(self, m, need_ack):
+        sender, kind = m["from"], m["type"]
+        if kind == "reaction":
+            return
+        if kind not in ("text", *SUPPORTED_KINDS):
+            self.client.send_text(sender, UNSUPPORTED_HELP)
             return
         try:
+            if kind != "text":
+                self.waiting.setdefault(sender, []).append(save_inbound(self.client, m, self.staging))
+            text = caption_of(m)
+            if not text.strip():
+                need_ack.append(sender)
+                return
+            files, self.waiting[sender] = self.waiting.get(sender, []), []
             with Typing(self.client, m["id"], self.typing_every):
-                reply = self.router.handle(m["text"]["body"])
+                reply = self.router.handle(text, files)
         except Exception as e:  # noqa: BLE001  (includes subprocess timeouts)
             print("handler error:", repr(e), file=sys.stderr)
-            reply = f"Sorry, I hit an error ({type(e).__name__}). Please send that again."
-        self.client.send_text(sender, reply)
+            self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
+            return
+        self.client.send_text(sender, reply.text)

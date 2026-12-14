@@ -43,6 +43,17 @@ class AgentClient:
                 print("send failed", r.status_code, r.text, file=sys.stderr)
             time.sleep(1)
 
+    def download_media(self, media_id, max_bytes=20 * 1024 * 1024):
+        """Fetch an inbound media file. Returns (bytes, mime_type)."""
+        meta = self.http.get(f"{self.base}/media/{media_id}", timeout=30)
+        meta.raise_for_status()
+        info = meta.json()
+        if info.get("file_size", 0) > max_bytes:
+            raise ValueError(f"file too large ({info['file_size']} bytes)")
+        r = self.http.get(info["url"], timeout=120)
+        r.raise_for_status()
+        return r.content, info.get("mime_type")
+
     def mark_read(self, message_id, typing=True):
         body = {"messaging_product": "whatsapp", "status": "read", "message_id": message_id}
         if typing:
