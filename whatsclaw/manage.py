@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -11,9 +12,11 @@ import tempfile
 import requests
 
 from . import config as C
+from . import guard
 from .backends import available, make_backend
 from .locks import AgentLock, is_running
 from .sessions import SessionStore
+from .settings import AgentSettings
 from .supervisor import CODEX_WARNING
 from .whatsapp import AgentClient, AuthError
 
@@ -319,6 +322,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
             show("fail", f"{a.backend}: {e}")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        _dangerous_status(a, home, show)
         if a.stt:
             if importlib.util.find_spec("faster_whisper"):
                 show("ok", "voice notes: faster-whisper installed")
@@ -338,3 +342,101 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
     out("\n" + ("Problems found: fix the [FAIL] lines above." if failures else "Everything looks fine.")
         + ("" if args.online else "  (Add --online to also test the keys against WhatsApp.)"))
     return 1 if failures else 0
+
+
+def _settings(home, name):
+    return AgentSettings(os.path.join(C.agent_dir(home, name), "settings.json"))
+
+
+def _authorized(home, name):
+    s = _settings(home, name)
+    return s.get("allow_dangerous") is True and guard.verify(home, name, s.get("dangerous_auth"))
+
+
+def _dangerous_status(agent, home, show):
+    if _authorized(home, agent.name):
+        show("warn", f"dangerous mode is ALLOWED for this agent. Revoke it: whatsclaw disallow-dangerous {agent.name}")
+    elif agent.allow_dangerous is True:
+        show("warn", "config.toml says allow_dangerous = true but there is no valid unlock record, so dangerous mode is "
+                     f"locked. If you want it, run: whatsclaw allow-dangerous {agent.name}")
+    else:
+        show("ok", "dangerous mode: locked")
+
+
+DANGER_WARNING = """\
+DANGEROUS MODE: please read this.
+
+In dangerous mode the agent runs ANY command and edits ANY file as your user ({user}), with no permission
+checks and no questions asked. A mistake, or a message that tricks the agent, can delete files, leak
+secrets or run harmful commands. WhatsClaw blocks a short list of things (sudo, ssh keys, its own settings)
+but that is a best-effort filter, not a sandbox. WhatsApp chats are not end-to-end encrypted.
+
+Only turn this on for a computer or a virtual machine you could afford to lose. It lasts
+{minutes} minutes per session, and every command is listed in the chat and in the agent's audit log."""
+
+
+def _pick_agent(cfg, name, out):
+    names = [a.name for a in cfg.agents]
+    if name:
+        if name.lower() not in names:
+            out(f"There is no agent called {name!r}. Your agents: {', '.join(names)}")
+            return None
+        return cfg.agent(name.lower())
+    if len(cfg.agents) == 1:
+        return cfg.agents[0]
+    out("Which agent? Run again with its name: whatsclaw allow-dangerous NAME   (agents: " + ", ".join(names) + ")")
+    return None
+
+
+def cmd_allow_dangerous(args, home, out=print, ask=input, env=os.environ, stdin=None, stdout=None, make_code=None):
+    """Unlock dangerous mode for one agent. Only a person at a terminal can do this (see guard.py)."""
+    try:
+        guard.require_human(env, stdin, stdout)
+    except guard.GuardError as e:
+        out(str(e))
+        return 2
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out)
+    if agent is None:
+        return 1
+    out(DANGER_WARNING.format(user=os.environ.get("USER") or os.environ.get("USERNAME") or "your account",
+                              minutes=agent.danger_minutes))
+    code = make_code() if make_code else f"{secrets.randbelow(10000):04d}"
+    out(f"\nTo allow dangerous mode for agent {agent.name!r}, type this code: {code}")
+    try:
+        typed = ask("> ").strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed != code:
+        out("The code didn't match. Nothing was changed.")
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("dangerous_auth", guard.sign(home, agent.name, create=True))
+    settings.set("allow_dangerous", True)
+    try:
+        C.set_agent_key(home, agent.name, "allow_dangerous", True)
+        where = f"settings and {C.config_path(home)}"
+    except C.ConfigError as e:
+        where = f"settings only (config.toml not changed: {e})"
+    out(f"\nDangerous mode is now ALLOWED for agent {agent.name!r} ({where}).\n"
+        "It works right away; no restart is needed. In WhatsApp send +danger (or '@name +danger').\n"
+        f"Revoke it any time with: whatsclaw disallow-dangerous {agent.name}")
+    return 0
+
+
+def cmd_disallow_dangerous(args, home, out=print, env=os.environ):
+    """Take dangerous mode away again. Safe to run from anywhere (it only removes permission)."""
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out)
+    if agent is None:
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("allow_dangerous", False)
+    settings.set("dangerous_auth", None)
+    try:
+        C.set_agent_key(home, agent.name, "allow_dangerous", False)
+    except C.ConfigError:
+        pass
+    out(f"Dangerous mode is locked again for agent {agent.name!r}. Sessions in it fall back to approval mode "
+        "on their next message.")
+    return 0

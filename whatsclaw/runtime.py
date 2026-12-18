@@ -4,7 +4,8 @@ import os
 import sys
 import threading
 
-from .approvals import Audit, Broker, Gatekeeper, Policy
+from . import guard
+from .approvals import Audit, Broker, Gatekeeper, Policy, claude_deny_rules
 from .backends import make_backend
 from .bot import Bot
 from .config import agent_dir, resolve_token
@@ -51,21 +52,34 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")
-    # Stream mode: allow_stream = false in config.toml locks it off; true turns it on; unset lets the owner
-    # turn it on from the chat (after a yes). What the chat decides is kept in settings.json and wins over true.
+    # Approval modes (+default, +plan, +edits): allow_stream = false in config.toml locks them off; true turns them on;
+    # unset lets the owner turn them on from the chat (after a yes). Auto mode works the same with allow_auto.
+    # What the chat decides is kept in settings.json and wins over true. Dangerous mode is different: it needs the
+    # signed record that only `whatsclaw allow-dangerous` (a person, in a terminal) can write.
     settings = AgentSettings(os.path.join(data, "settings.json"))
     locked = agent.allow_stream is False
     saved = settings.get("allow_stream")
     enabled = not locked and (saved if isinstance(saved, bool) else agent.allow_stream is True)
+    auto_locked = locked or agent.allow_auto is False
+    saved_auto = settings.get("allow_auto")
+    auto_enabled = enabled and not auto_locked and (saved_auto if isinstance(saved_auto, bool) else agent.allow_auto is True)
     gate = None
     if not locked:
         if enabled and not getattr(backend, "streaming", False) and warn:
             warn(f"stream mode is on but the {backend.name} backend can't ask for approvals; +stream will be refused.")
-        gate = Gatekeeper(Policy(agent.allow, agent.deny), Broker(timeout=agent.approval_timeout),
+        gate = Gatekeeper(Policy(agent.allow, agent.deny, protected=[home]), Broker(timeout=agent.approval_timeout),
                           Audit(os.path.join(data, "audit.log")))
+
+    def dangerous_allowed():
+        return settings.get("allow_dangerous") is True and guard.verify(home, agent.name, settings.get("dangerous_auth"))
+
     router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about,
                     stream_enabled=enabled, stream_locked=locked,
-                    on_stream_change=lambda on: settings.set("allow_stream", on))
+                    on_stream_change=lambda on: settings.set("allow_stream", on),
+                    agent_name=agent.name, auto_enabled=auto_enabled, auto_locked=auto_locked,
+                    on_auto_change=lambda on: settings.set("allow_auto", on), dangerous_allowed=dangerous_allowed,
+                    danger_minutes=agent.danger_minutes, turn_timeout=agent.turn_timeout,
+                    deny_rules=claude_deny_rules(home, agent.deny))
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, **bot_options)

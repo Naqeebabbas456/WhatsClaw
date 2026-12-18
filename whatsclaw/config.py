@@ -37,7 +37,8 @@ KEYRING_SERVICE = "whatsclaw"
 
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
-              "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny")
+              "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
+              "allow_auto", "allow_dangerous", "turn_timeout", "danger_minutes")
 INHERITED = ("backend", "model", "system_prompt", "tools", "stt")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
@@ -61,6 +62,10 @@ class AgentConfig:
     tools: str = "read"
     stt: bool = True
     allow_stream: object = None  # True: stream mode on. False: locked, chat can never turn it on. Unset: chat can enable it after a yes.
+    allow_auto: object = None    # like allow_stream, for +auto
+    allow_dangerous: object = None  # written by `whatsclaw allow-dangerous`; the real unlock is a signed record
+    turn_timeout: int = 900      # seconds an auto or dangerous task may run before it is stopped
+    danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
     deny: list = field(default_factory=list)   # text that blocks an action outright
@@ -157,8 +162,15 @@ def _make_agent(raw, defaults, index):
     if len(sources) != 1:
         raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
                           "(keys are never stored in config.toml itself)")
-    if merged.get("allow_stream") is not None and not isinstance(merged["allow_stream"], bool):
-        raise ConfigError(f"agent {name}: allow_stream must be true or false")
+    for key in ("allow_stream", "allow_auto", "allow_dangerous"):
+        if merged.get(key) is not None and not isinstance(merged[key], bool):
+            raise ConfigError(f"agent {name}: {key} must be true or false")
+    limits = {}
+    for key, default, low, high in (("turn_timeout", 900, 30, 86400), ("danger_minutes", 30, 1, 1440)):
+        value = merged.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"agent {name}: {key} must be a whole number from {low} to {high}")
+        limits[key] = value
     timeout = merged.get("approval_timeout", 600)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 10 <= timeout <= 86400:
         raise ConfigError(f"agent {name}: approval_timeout must be a whole number of seconds from 10 to 86400")
@@ -174,7 +186,9 @@ def _make_agent(raw, defaults, index):
         token_env=merged.get("token_env") or None, token_file=merged.get("token_file") or None,
         token_keyring=bool(merged.get("token_keyring")), model=merged.get("model") or None,
         system_prompt=merged.get("system_prompt") or None, tools=tools,
-        stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"),
+        stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
+        allow_dangerous=merged.get("allow_dangerous"), turn_timeout=limits["turn_timeout"],
+        danger_minutes=limits["danger_minutes"],
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 
 
@@ -324,3 +338,57 @@ def remove_agent(home, name):
     data["agent"] = keep
     write_text(path, HEADER + "\n" + dump_toml(data))
     return removed
+
+
+_AGENT_HEADER = re.compile(r"^\s*\[\[\s*agent\s*\]\]\s*(#.*)?$")
+_TABLE_HEADER = re.compile(r"^\s*\[")
+_NAME_LINE = re.compile(r"""^\s*name\s*=\s*(['"])(.*?)\1""")
+
+
+def _agent_blocks(lines):
+    """(first line, line after the last) of every [[agent]] table."""
+    blocks, start = [], None
+    for i, line in enumerate(lines):
+        if _AGENT_HEADER.match(line) or _TABLE_HEADER.match(line):
+            if start is not None:
+                blocks.append((start, i))
+            start = i if _AGENT_HEADER.match(line) else None
+    if start is not None:
+        blocks.append((start, len(lines)))
+    return blocks
+
+
+def set_agent_key(home, name, key, value):
+    """Set `key = value` inside agent `name`'s [[agent]] table, touching nothing else (comments stay).
+
+    Keeps config.toml.bak, and puts the old file back if the result would not load. Raises ConfigError when
+    there is no config file or no such agent in it.
+    """
+    path = config_path(home)
+    if not os.path.exists(path):
+        raise ConfigError(f"There is no {path}. Run 'whatsclaw add' first.")
+    with open(path, encoding="utf-8", newline="") as f:
+        original = f.read()
+    lines = original.splitlines(keepends=True)
+    for start, end in _agent_blocks(lines):
+        found = [i for i in range(start + 1, end) if (m := _NAME_LINE.match(lines[i])) and m.group(2).strip().lower() == name]
+        if not found:
+            continue
+        existing = [i for i in range(start + 1, end) if re.match(r"^\s*" + re.escape(key) + r"\s*=", lines[i])]
+        new_line = f"{key} = {toml_value(value)}\n"
+        if existing:
+            lines[existing[0]] = new_line
+        else:
+            if not lines[found[0]].endswith("\n"):
+                lines[found[0]] += "\n"
+            lines.insert(found[0] + 1, new_line)
+        break
+    else:
+        raise ConfigError(f"Agent {name!r} is not in {path}.")
+    write_text(path + ".bak", original)
+    write_text(path, "".join(lines))
+    try:
+        parse_config(_read_toml(path), path)
+    except ConfigError:
+        write_text(path, original)
+        raise
