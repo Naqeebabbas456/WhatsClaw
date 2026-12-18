@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from whatsclaw import filetypes as ft
@@ -226,7 +227,8 @@ class DispatchTests(Base):
 
     def test_legacy_office_explains_itself(self):
         p = self.write("old.doc", ft.OLE_MAGIC + b"\0" * 600)
-        text, note = extract_full(p, "old.doc")
+        with mock.patch("whatsclaw.office.find_soffice", return_value=None):  # the answer must not depend on this computer
+            text, note = extract_full(p, "old.doc")
         self.assertEqual(text, "")
         self.assertIn("LibreOffice", note)
 
