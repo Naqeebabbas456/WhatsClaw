@@ -26,7 +26,8 @@ PROTOCOL = (
     '<file name="Name.ext">content</file>. The content is Markdown for .docx and .pdf (# headings, - bullets, '
     "**bold**); for .xlsx a Markdown table or CSV rows, where '## Sheet name' starts each sheet; for .pptx "
     "'## Slide title' then '- bullets' (a line 'Notes: ...' adds speaker notes); .md .txt .csv .json .xml "
-    ".html are sent as written. To EDIT a file the user sent while keeping its layout, use the numbers you "
+    ".html are sent as written. To give a file back in the same format the user sent, name it with that "
+    "extension: .pdf .odt .rtf .doc (Markdown like .docx), .ods .xls (like .xlsx), .odp .ppt (like .pptx). To EDIT a file the user sent while keeping its layout, use the numbers you "
     "were shown: for .docx "
     '<docx_edits file="x.docx">[{"op":"replace","index":3,"text":"new"},{"op":"insert_after","index":7,'
     '"text":"extra"},{"op":"delete","index":9}]</docx_edits> with the [n] paragraph numbers; for .xlsx '
@@ -50,9 +51,13 @@ PPTX_EDIT_RE = re.compile(r'<pptx_edits(?:\s+file="([^"]*)")?\s*>(.*?)</pptx_edi
 TEXT_EXTS = {".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv",
              ".json": "application/json", ".xml": "text/xml", ".html": "text/html"}
 MAX_FILES = 5
+# Formats made by building a DOCX/XLSX/PPTX first and converting it with LibreOffice: ext -> (base format).
+CONVERT = {".pdf": "docx", ".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".ods": "xlsx", ".odp": "pptx"}
+NATIVE_DOC = {".rtf", ".odt"}   # written without LibreOffice
 MAX_SEND_BYTES = 16 * 1024 * 1024
 SEND_RE = re.compile(r'<send\s+file="([^"]+)"\s*/?>(?:\s*</send>)?')
-MIMES = {".pdf": "application/pdf", ".docx": DOCX_MIME,
+MIMES = {".pdf": "application/pdf", ".docx": DOCX_MIME, ".doc": "application/msword",
+         ".xls": "application/vnd.ms-excel", ".ppt": "application/vnd.ms-powerpoint",
          ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
          ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
          ".odt": "application/vnd.oasis.opendocument.text",
@@ -137,40 +142,50 @@ def _lossy_note(path):
             if lost else "")
 
 
+def _build_base(base, body, dst):
+    from .sheets import markdown_to_xlsx
+    from .slides import markdown_to_pptx
+
+    {"docx": markdown_to_docx, "xlsx": markdown_to_xlsx, "pptx": markdown_to_pptx}[base](body, dst)
+
+
 def _new_file(raw, body, outdir, notes, files):
     from . import office
-    from .sheets import csv_safe, markdown_to_xlsx
-    from .slides import markdown_to_pptx
+    from .formats import markdown_to_odt, markdown_to_rtf
+    from .sheets import csv_safe
 
     name = safe_name(raw, "file.txt")
     stem, ext = os.path.splitext(name)
     ext = ext.lower()
-    if ext == ".pdf":
+    if ext in CONVERT:  # the same format the user sent, made by converting through LibreOffice
         import tempfile
 
+        base = CONVERT[ext]
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                tmp_docx = os.path.join(tmp, stem + ".docx")
-                markdown_to_docx(body, tmp_docx)
-                dst = office.convert(tmp_docx, "pdf", outdir)
-            files.append(OutFile(dst, stem + ".pdf", "application/pdf"))
+                tmp_base = os.path.join(tmp, f"{stem}.{base}")
+                _build_base(base, body, tmp_base)
+                dst = office.convert(tmp_base, ext[1:], outdir)
+            files.append(OutFile(dst, stem + ext, MIMES[ext]))
             return
         except office.ConvertError as e:
             why = "LibreOffice isn't installed" if not office.available() else str(e)
-            notes.append(f"I can't make PDFs here ({why}), so I made an editable .docx instead.")
-            name, ext = stem + ".docx", ".docx"
-    elif ext not in (".docx", ".xlsx", ".pptx") and ext not in TEXT_EXTS:
+            kind = "PDFs" if ext == ".pdf" else f"{ext} files"
+            notes.append(f"I can't make {kind} here ({why}), so I made an editable .{base} instead.")
+            name, ext = f"{stem}.{base}", f".{base}"
+    elif ext not in (".docx", ".xlsx", ".pptx") and ext not in NATIVE_DOC and ext not in TEXT_EXTS:
         name, ext = stem + ".txt", ".txt"
     dst = os.path.join(outdir, name)
-    if ext == ".docx":
-        markdown_to_docx(body, dst)
-        files.append(OutFile(dst, name, DOCX_MIME))
-    elif ext == ".xlsx":
-        markdown_to_xlsx(body, dst)
-        files.append(OutFile(dst, name, MIMES[".xlsx"]))
-    elif ext == ".pptx":
-        markdown_to_pptx(body, dst)
-        files.append(OutFile(dst, name, MIMES[".pptx"]))
+    if ext in (".docx", ".xlsx", ".pptx"):
+        _build_base(ext[1:], body, dst)
+        files.append(OutFile(dst, name, MIMES[ext]))
+    elif ext == ".rtf":
+        with open(dst, "w", encoding="ascii") as f:
+            f.write(markdown_to_rtf(body))
+        files.append(OutFile(dst, name, MIMES[".rtf"]))
+    elif ext == ".odt":
+        markdown_to_odt(body, dst)
+        files.append(OutFile(dst, name, MIMES[".odt"]))
     else:
         with open(dst, "w", encoding="utf-8") as f:
             f.write(csv_safe(body) if ext == ".csv" else body)

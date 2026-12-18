@@ -108,7 +108,8 @@ FILES_READ = [
 ]
 FILES_WRITE = [
     ("DOCX, XLSX, PPTX", "new files, or an edited copy of one you sent"),
-    ("PDF", "made through LibreOffice if installed; otherwise you get an editable DOCX"),
+    ("RTF, ODT", "made on this computer, no extra software needed"),
+    ("PDF, DOC, XLS, PPT, ODS, ODP", "made through LibreOffice if installed; otherwise you get an editable DOCX, XLSX or PPTX and a note saying why"),
     ("MD, TXT, CSV, JSON, XML, HTML", "sent as written"),
     ("Any file the agent saved", "up to 16 MB, when it can write files (approval and auto modes)"),
 ]

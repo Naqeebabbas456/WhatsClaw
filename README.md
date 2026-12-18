@@ -222,9 +222,17 @@ the agent is told where, so an agent that can read files still gets all of it.
   tables and macros**; the reply says so when the original had them. `delete_row` does not rewrite formulas that
   pointed at the moved rows.
 - PPTX: `replace`, `add_slide`, `delete_slide`; the first run's formatting of each paragraph is kept.
-- New `.docx`, `.pdf`, `.xlsx`, `.pptx` files are built from Markdown (tables or CSV for sheets, `## Slide title` and
-  `- bullets` for slides). A `.pdf` is made by converting a DOCX with LibreOffice; without it you get the DOCX and a
-  note saying why. A PDF you send cannot be edited in place; you get the updated content as a new DOCX or PDF.
+- **You get back the format you sent.** New files are built from Markdown (tables or CSV for sheets, `## Slide title`
+  and `- bullets` for slides) in any of these formats:
+
+  | Format | How it is made |
+  |---|---|
+  | DOCX, XLSX, PPTX, RTF, ODT, MD, TXT, CSV, JSON, XML, HTML | Directly on your computer, no extra software |
+  | PDF, DOC, XLS, PPT, ODS, ODP | A DOCX, XLSX or PPTX is built first and converted with LibreOffice. Without LibreOffice you get that DOCX, XLSX or PPTX and a note saying why |
+
+  A PDF or other file you send cannot be edited in place; you get the updated content as a new file in the same
+  format. Not supported as output: EPUB, ZIP and other formats (the agent can still send them if it saved them in
+  `outbox/`, see below).
 - **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
   `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).
 - Up to 5 files per reply, sent a couple of seconds apart (WhatsApp allows 12 sends a minute).

@@ -288,7 +288,12 @@ def rtf_text(data):
                 else:
                     out.append(c)
             i += 1
-    return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
+    text = "".join(out)
+    try:  # \u escapes write characters outside the BMP as two halves; join them back into one character
+        text = text.encode("utf-16", "surrogatepass").decode("utf-16")
+    except UnicodeError:
+        pass
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 # ---------- HTML ----------
