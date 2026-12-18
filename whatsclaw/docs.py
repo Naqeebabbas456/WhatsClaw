@@ -87,8 +87,21 @@ def extract_full(path, name=None, mime=None):
             with open(path, "rb") as f:
                 text = f.read(ft.MAX_MEMBER_READ).decode("utf-8", "replace")
         elif det.kind == "legacy":
-            return "", (f"old Office format ({ext or 'binary'}); it needs LibreOffice to read. "
-                        "Send it as DOCX, XLSX, PPTX or PDF instead")
+            from . import office
+
+            if not office.available():
+                return "", (f"old Office format ({ext or 'binary'}); it needs LibreOffice to read. "
+                            "Send it as DOCX, XLSX, PPTX or PDF instead")
+            import tempfile
+
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    converted = office.convert(path, det.legacy_target, tmp)
+                except office.ConvertError as e:
+                    return "", f"old Office format ({ext or 'binary'}) could not be converted: {e}"
+                text, inner = extract_full(converted)
+            note = "converted from an old Office format, so the layout may differ; " + inner if text else inner
+            return text[:HARD_MAX], note
         elif det.kind == "image":
             return "", "this is an image, not a document"
         else:
