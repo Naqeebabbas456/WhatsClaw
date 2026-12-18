@@ -19,6 +19,8 @@ class SessionStore:
         data.setdefault("modes", {})
         data.setdefault("until", {})    # name -> time a dangerous session expires
         data.setdefault("return", {})   # name -> the mode to go back to after a plan is approved
+        data.setdefault("models", {})   # name -> model chosen with +model
+        data.setdefault("efforts", {})  # name -> effort chosen with +effort
         return data
 
     def _save(self, data):
@@ -82,10 +84,42 @@ class SessionStore:
     def set_stream(self, name, on):
         self.set_mode(name, "default" if on else "chat")
 
+    def model(self, name):
+        return self._load()["models"].get(name)
+
+    def effort(self, name):
+        return self._load()["efforts"].get(name)
+
+    def set_model(self, name, model):
+        data = self._load()
+        (data["models"].__setitem__(name, model) if model else data["models"].pop(name, None))
+        self._save(data)
+
+    def set_effort(self, name, effort):
+        data = self._load()
+        (data["efforts"].__setitem__(name, effort) if effort else data["efforts"].pop(name, None))
+        self._save(data)
+
+    def known_names(self):
+        """Every session name WhatsClaw has anything for: a conversation, a mode, a model or an effort."""
+        data = self._load()
+        return sorted(set(data["sessions"]) | set(data["modes"]) | set(data["models"]) | set(data["efforts"]))
+
+    def chosen_models(self):
+        return dict(self._load()["models"])
+
+    def clear_models(self):
+        """Forget every session's own model, so they all use the default. Returns how many were set."""
+        data = self._load()
+        count = len(data["models"])
+        data["models"] = {}
+        self._save(data)
+        return count
+
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
-        for key in ("stream", "modes", "until", "return"):
+        for key in ("stream", "modes", "until", "return", "models", "efforts"):
             data[key].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"
