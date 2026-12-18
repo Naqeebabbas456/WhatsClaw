@@ -109,9 +109,10 @@ class StreamBotTests(unittest.TestCase):
 
     def test_approve_flow(self):
         self.make()
+        self.bot.progress_every = 60  # real-world batching: lines are held back, so the asked-about one can be dropped
         self.say("@w +stream run the tests")
         self.assertTrue(wait_for(lambda: self.has("wants to:\nnpm test")))
-        self.assertTrue(self.has("\U0001F4D6 Read a.txt"))  # progress shown before the question
+        self.assertFalse(self.has("\U0001F4D6 Read a.txt"))  # the action being asked about is not announced twice
         self.say("yes")
         self.assertTrue(wait_for(lambda: self.has("[@w] ran it")))
         self.assertTrue(self.has("Allowed #1."))

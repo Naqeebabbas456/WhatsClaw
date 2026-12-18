@@ -19,6 +19,9 @@ its own backend, its own sessions and its own files.
   and get `cv-updated.docx` back with your layout kept. PDFs come back as an editable `.docx`.
 - **Voice notes**, transcribed on your own machine with
   [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (no API key; the audio is deleted afterwards).
+- **Stream mode: run commands from WhatsApp, with your approval.** `@dev +stream fix the failing test`
+  lets a Claude agent use its tools. Every risky action is sent to you first and you answer `yes`, `no`
+  or `always`. See [Stream mode](#stream-mode-commands-with-your-approval).
 - **Reliable replies.** Errors and timeouts never stop an agent; the poll position is saved, so messages
   sent while it was down are answered after a restart (up to 15 minutes old).
 - **Any backend.** Built-in Claude, Codex and Anthropic API support, a `command` backend that adds any
@@ -63,7 +66,62 @@ background service is not built in yet; use `launchd`, `systemd`, Task Scheduler
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
 
 In the WhatsApp chat: `@name message` (use or create a session), `!sessions`, `!forget name`,
-`!agents` (every agent on this host and its state), `!help`.
+`!agents` (every agent on this host and its state), `!help`. In stream mode also `@name +stream message`,
+`!stop`, `!pending` and `!mode name off` (see below).
+
+## Stream mode: commands with your approval
+Normal sessions have no tools: the agent can only talk (and read the files you send). A **stream session**
+can also run shell commands, read and edit files, and search, but it must ask you first.
+
+```toml
+[[agent]]
+name = "dev"
+backend = "claude-cli"          # stream mode needs a backend that can ask for approval (claude-cli today)
+token_file = "~/.whatsclaw/keys/dev.key"
+allow_stream = true             # off by default: nobody gets tools by typing +stream
+approval_timeout = 600          # seconds to wait for your answer; no answer counts as "no"
+allow = ["git status", "git diff", "ls"]   # run without asking (whole words from the start, no shell tricks)
+deny = ["git push"]             # never allowed
+add_dirs = ["~/projects"]       # extra folders the agent may work in (still asks before writing or running)
+```
+
+In WhatsApp:
+
+| You send | What happens |
+|---|---|
+| `@dev +stream fix the failing test` | Starts (or switches) the session in stream mode. Later messages in it need no flag. |
+| `yes` / `y` / `ok` | Allow the open request. |
+| `no` / `n` | Reject it. The agent stops and waits for your next instruction. |
+| `always` | Allow, and allow that exact command again in this session. |
+| `y3` / `n3` / `a3` | The same, naming the request number (a wrong number approves nothing). |
+| `!stop` | Cancel the running task. |
+| `!pending` | Show the request that is waiting. |
+| `!mode dev off` | Back to normal chat (no tools). |
+
+A request looks like this:
+```
+🔐 #3 [@dev] wants to:
+npm test
+
+Reply yes / no / always
+```
+
+How it stays safe:
+- **One question at a time.** A bare `yes` always means the request on screen. While one is open, any
+  other text just gets a reminder, so a casual "ok" or a new instruction can't approve something.
+- **Late answers do nothing.** A timed-out request is a "no"; a numbered answer for a closed request is ignored.
+- **Some things are never allowed**, even if you reply yes: `sudo`, `rm -rf` on `/`, `~` or `*`, `curl | sh`,
+  anything touching `.ssh`, `.aws`, `.gnupg` or `.env` files, and disk-wipe commands. Your `deny` list adds to this.
+- **Your saved Claude settings are not loaded** in stream mode, so a rule like "always allow Bash" in your own
+  Claude Code setup can't approve things behind your back.
+- **Everything is logged** to `~/.whatsclaw/agents/<name>/audit.log` (what was asked and what happened).
+- **Approving runs the command as your user.** WhatsClaw controls what the agent may try; it cannot sandbox
+  an approved command. Read each request. Agent chats are not end-to-end encrypted, so commands and their
+  output pass through WhatsApp: don't run anything that prints secrets.
+- Only one stream task runs per agent at a time. Progress is sent in batches (WhatsApp allows 12 messages a minute).
+
+Not available yet: Codex and the `command` and API backends can't ask for approval, so `+stream` is refused
+for them with an explanation. Windows is untested.
 
 ## Configuration
 Settings live in `~/.whatsclaw/config.toml` (override the folder with `WHATSCLAW_HOME`). `whatsclaw add`

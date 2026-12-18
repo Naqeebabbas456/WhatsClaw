@@ -63,6 +63,12 @@ class Progress:
         if due:
             self.flush()
 
+    def drop_last(self):
+        """The newest line is the action about to be asked about; the approval message already shows it."""
+        with self._lock:
+            if self.lines:
+                self.lines.pop()
+
     def flush(self):
         with self._lock:
             lines, self.lines, self.last = self.lines[-8:], [], self.clock()
@@ -235,6 +241,7 @@ class Bot:
         self.gate.notify = lambda t: self.client.send_text(sender, t)
 
         def decide(session, tool, tool_input):
+            progress.drop_last()
             progress.flush()  # show what happened so far before asking about the next step
             return self.gate.decide(session, tool, tool_input)
 
