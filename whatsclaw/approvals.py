@@ -1,0 +1,225 @@
+"""Owner approvals for stream sessions: the agent asks, the owner answers over WhatsApp.
+
+Pieces:
+
+* ``parse_answer``  - "yes", "no", "always", "y3", "n 3" ... -> (decision, number)
+* ``Policy``        - built-in and configured allow/deny rules, plus per-session "always" memory
+* ``Broker``        - one open request at a time; blocks the agent's turn until answered or timed out
+* ``Gatekeeper``    - policy + broker + audit log: ``decide(session, tool, input) -> (allowed, message)``
+"""
+import json
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+
+ANSWER_RE = re.compile(r"^\s*(yes|y|ok|okay|allow|approve|no|n|reject|deny|always|a)\s*#?\s*(\d+)?\s*[.!]*\s*$", re.I)
+YES = {"yes", "y", "ok", "okay", "allow", "approve"}
+MAX_SHOWN = 2500  # characters of a command/edit shown in an approval request
+
+REJECTED = ("The user rejected this action. Do not retry it or look for a workaround. "
+            "Stop now and wait for the user's next instruction.")
+TIMED_OUT = ("The user did not answer in time, so the action was not allowed. "
+             "Stop now and wait for the user's next instruction.")
+BLOCKED = ("This action is blocked by the owner's safety policy and cannot be approved. "
+           "Do not retry it. Tell the user what you wanted to do and wait for their instruction.")
+STOPPED = "The user stopped this task. Stop now."
+
+# Never allowed, whatever the owner says: too easy to approve by mistake from a phone.
+HARD_DENY = [re.compile(p, re.I) for p in (
+    r"\bsudo\b", r"\bdoas\b", r"\bmkfs\b", r"\bdd\s+if=", r":\(\)\s*\{", r">\s*/dev/(sd|disk|nvme)",
+    r"\brm\s+(-\w+\s+)*-\w*[rf]\w*\s+(-\w+\s+)*(/|~|\$HOME|\*)(\s|$)",
+    r"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b",
+    r"(^|[\s/\"'=])\.(ssh|aws|gnupg)(/|\b)", r"(^|[\s/\"'=])\.env(\.\w+)?(\s|$|[\"'])",
+    r"\bid_(rsa|ed25519|ecdsa)\b", r"\bchmod\s+(-\w+\s+)*[0-7]*777\s+/",
+)]
+SHELL_META = re.compile(r"[;&|<>`$\n\\(){}]")
+
+
+def parse_answer(text):
+    """Return (decision, number) with decision 'yes', 'no' or 'always', or None if it isn't an answer."""
+    m = ANSWER_RE.match(text or "")
+    if not m:
+        return None
+    word, num = m.group(1).lower(), (int(m.group(2)) if m.group(2) else None)
+    if word == "a":
+        return ("always", num) if num is not None else None  # a bare "a" is too easy to type by accident
+    if word == "always":
+        return "always", num
+    return ("yes" if word in YES else "no"), num
+
+
+def describe(tool, tool_input):
+    """One readable line (or a few) saying what the agent wants to do."""
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    if tool == "Bash":
+        return str(tool_input.get("command", "")).strip()
+    path = tool_input.get("file_path") or tool_input.get("path") or ""
+    if tool == "Write":
+        return f"write file {path} ({len(str(tool_input.get('content', '')))} characters)"
+    if tool in ("Edit", "MultiEdit"):
+        old, new = str(tool_input.get("old_string", ""))[:200], str(tool_input.get("new_string", ""))[:200]
+        return f"edit file {path}" + (f"\n- {old}\n+ {new}" if old or new else "")
+    try:
+        detail = json.dumps(tool_input, ensure_ascii=False)
+    except (TypeError, ValueError):
+        detail = str(tool_input)
+    return f"use the {tool} tool: {detail[:400]}"
+
+
+def short(tool, tool_input):
+    """A very short progress line for a tool call."""
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    if tool == "Bash":
+        return "\U0001F527 " + " ".join(str(tool_input.get("command", "")).split())[:110]
+    path = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("pattern") or ""
+    icon = "✏️" if tool in ("Write", "Edit", "MultiEdit") else "\U0001F4D6"
+    return f"{icon} {tool} {path}".strip()[:120]
+
+
+class Policy:
+    """Decides ask / allow / deny before the owner is bothered."""
+
+    def __init__(self, allow=(), deny=()):
+        self.allow = [a.strip() for a in allow if str(a).strip()]
+        self.deny = [d.strip().lower() for d in deny if str(d).strip()]
+        self._always = {}  # session -> set of exact summaries the owner chose "always" for
+        self._lock = threading.Lock()
+
+    def check(self, session, tool, tool_input, summary):
+        low = summary.lower()
+        if any(p.search(summary) for p in HARD_DENY) or any(d in low for d in self.deny):
+            return "deny"
+        if tool == "Bash" and not SHELL_META.search(summary):
+            # an allow entry matches whole words from the start: "git status" allows "git status -s" but not "git statusx"
+            if any(summary == a or summary.startswith(a + " ") for a in self.allow):
+                return "allow"
+        with self._lock:
+            if summary in self._always.get(session, ()):
+                return "allow"
+        return "ask"
+
+    def remember(self, session, summary):
+        with self._lock:
+            self._always.setdefault(session, set()).add(summary)
+
+
+@dataclass
+class Request:
+    number: int
+    session: str
+    summary: str
+    event: threading.Event = field(default_factory=threading.Event)
+    decision: str = None
+
+
+class Broker:
+    """Holds the single open approval request and matches the owner's replies to it."""
+
+    def __init__(self, timeout=600, send=None):
+        self.timeout, self.send = timeout, send
+        self._gate = threading.Lock()  # one request open at a time, so a bare "yes" is never ambiguous
+        self._lock = threading.Lock()
+        self._open = None
+        self._counter = 0
+
+    @property
+    def pending(self):
+        with self._lock:
+            return self._open
+
+    def ask(self, session, summary):
+        """Block until the owner answers. Returns 'yes', 'always', 'no', 'timeout' or 'stopped'."""
+        with self._gate:
+            with self._lock:
+                self._counter += 1
+                req = self._open = Request(self._counter, session, summary)
+            try:
+                text = summary if len(summary) <= MAX_SHOWN else (
+                    summary[:MAX_SHOWN] + f"\n... ({len(summary) - MAX_SHOWN} more characters not shown)")
+                self.send(f"\U0001F510 #{req.number} [@{session}] wants to:\n{text}\n\n"
+                          f"Reply yes / no / always")
+                answered = req.event.wait(self.timeout)
+            finally:
+                with self._lock:
+                    self._open = None
+            return req.decision if answered and req.decision else "timeout"
+
+    def intercept(self, text):
+        """Called for every incoming message. None = not an approval matter; a string = handled (send it if non-empty)."""
+        with self._lock:
+            req = self._open
+            parsed = parse_answer(text)
+            if req is None:
+                if parsed and parsed[1] is not None:
+                    return f"No approval #{parsed[1]} is open."
+                return None  # a plain "yes"/"no" is just normal chat when nothing is waiting
+            if text.strip().startswith("!"):
+                return None
+            if parsed is None:
+                return f"Approval #{req.number} is waiting. Reply yes or no (or send !stop to cancel the task)."
+            decision, number = parsed
+            if number is not None and number != req.number:
+                return f"The open request is #{req.number}, not #{number}. Reply yes or no for #{req.number}."
+            req.decision = decision
+            req.event.set()
+            return {"yes": f"Allowed #{req.number}.", "always": f"Allowed #{req.number} (and the same command from now on in @{req.session}).",
+                    "no": f"Rejected #{req.number}. Waiting for your next instruction."}[decision]
+
+    def cancel(self):
+        with self._lock:
+            req = self._open
+            if req:
+                req.decision = "stopped"
+                req.event.set()
+
+
+class Audit:
+    """Append-only JSON-lines log of every request and what happened to it."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def write(self, **fields):
+        fields["time"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(fields, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # logging must never break a task
+
+
+class Gatekeeper:
+    def __init__(self, policy, broker, audit=None):
+        self.policy, self.broker, self.audit = policy, broker, audit
+        self.notify = lambda text: None  # set per turn by the bot
+
+    def _log(self, session, tool, summary, outcome):
+        if self.audit:
+            self.audit.write(session=session, tool=tool, action=summary[:2000], outcome=outcome)
+
+    def decide(self, session, tool, tool_input):
+        """Return (allowed, message_for_the_agent)."""
+        summary = describe(tool, tool_input)
+        verdict = self.policy.check(session, tool, tool_input, summary)
+        if verdict == "deny":
+            self._log(session, tool, summary, "blocked by policy")
+            self.notify(f"⛔ Blocked by policy [@{session}]: {summary[:300]}")
+            return False, BLOCKED
+        if verdict == "allow":
+            self._log(session, tool, summary, "allowed (rule)")
+            return True, ""
+        self.broker.send = self.notify
+        answer = self.broker.ask(session, summary)
+        self._log(session, tool, summary, {"yes": "allowed", "always": "allowed (always)", "no": "rejected",
+                                           "timeout": "timed out", "stopped": "stopped"}[answer])
+        if answer in ("yes", "always"):
+            if answer == "always" and len(summary) <= MAX_SHOWN:
+                self.policy.remember(session, summary)
+            return True, ""
+        if answer == "timeout":
+            self.notify(f"Approval timed out after {int(self.broker.timeout)}s, so it was rejected.")
+            return False, TIMED_OUT
+        return False, STOPPED if answer == "stopped" else REJECTED
