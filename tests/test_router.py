@@ -33,24 +33,24 @@ class RouterTest(unittest.TestCase):
         self.dir.cleanup()
 
     def test_named_session_is_created_and_reused(self):
-        self.assertEqual(self.router.handle("@work hi").text, "[@work] echo:hi")
+        self.assertEqual(self.router.handle("@work hi").text, "[@work]\necho:hi")
         self.router.handle("@work again")
         self.assertEqual([c[1] for c in self.backend.calls], ["sid-1", "sid-1"])
 
     def test_no_prefix_continues_last_session(self):
         self.router.handle("@work one")
         self.router.handle("@study two")
-        self.assertEqual(self.router.handle("three").text, "[@study] echo:three")
+        self.assertEqual(self.router.handle("three").text, "[@study]\necho:three")
         self.assertEqual(self.backend.calls[-1][1], "sid-2")
 
     def test_first_message_uses_main(self):
-        self.assertEqual(self.router.handle("hello").text, "[@main] echo:hello")
+        self.assertEqual(self.router.handle("hello").text, "[@main]\necho:hello")
 
     def test_name_only_switches(self):
         self.router.handle("@work one")
         self.router.handle("@study two")
         self.assertIn("Switched to @work", self.router.handle("@work").text)
-        self.assertEqual(self.router.handle("x").text, "[@work] echo:x")
+        self.assertEqual(self.router.handle("x").text, "[@work]\necho:x")
 
     def test_names_are_case_insensitive(self):
         self.router.handle("@Work a")

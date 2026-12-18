@@ -18,7 +18,7 @@ class Mode:
     tier: str       # which unlock it needs: "none", "ask", "auto" or "danger"
     claude: tuple   # the flags that put the claude CLI in this mode
     asks: bool      # Claude asks the owner before risky actions
-    visible: bool   # every tool call is sent to the owner and written to the audit log
+    visible: bool   # every tool call is written to the audit log and, with show_tool_calls, sent to the owner
     summary: str
 
 

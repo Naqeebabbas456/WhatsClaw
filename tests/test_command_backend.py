@@ -234,7 +234,7 @@ class ConfigEndToEndTests(Base):
         r1 = bot.router.handle("@work hello")
         r2 = bot.router.handle("again")
         self.assertIn("You are Aider.", r1.text)
-        self.assertTrue(r2.text.startswith("[@work] echo:"))
+        self.assertTrue(r2.text.startswith("[@work]\necho:"))
         first, second = self.calls()
         self.assertEqual(first["argv"][0], "--id")
         self.assertEqual(second["argv"][:2], ["--resume", first["argv"][1]])

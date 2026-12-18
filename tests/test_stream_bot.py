@@ -124,7 +124,7 @@ class StreamBotTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.has("wants to:\n```npm test```")))
         self.assertFalse(self.has("\U0001F4D6 Read a.txt"))  # the action being asked about is not announced twice
         self.say("yes")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
         self.assertTrue(self.has("Allowed #1."))
         self.assertTrue(self.has("not end-to-end encrypted"))  # first use of stream mode in this session
         self.assertEqual(self.backend.calls, [("stream", "run the tests")])
@@ -134,7 +134,7 @@ class StreamBotTests(unittest.TestCase):
         self.say("@w +stream run the tests")
         self.assertTrue(wait_for(lambda: self.has("wants to:")))
         self.say("no")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ok, waiting for you")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nok, waiting for you")))
         self.assertTrue(self.has("Rejected #1. Waiting for your next instruction."))
         self.say("try something else")  # no @name: the stream session is the last one used
         self.assertTrue(wait_for(lambda: self.backend.calls[-1] == ("stream", "try something else")))
@@ -146,9 +146,9 @@ class StreamBotTests(unittest.TestCase):
         self.say("y9")
         self.assertTrue(self.has("not #9"))
         self.say("a1")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
         self.say("again")  # same command is remembered, so no new question
-        self.assertTrue(wait_for(lambda: sum("[@w] ran it" in t for t in self.texts()) == 2))
+        self.assertTrue(wait_for(lambda: sum("[@w]\nran it" in t for t in self.texts()) == 2))
         self.assertEqual(sum("wants to:" in t for t in self.texts()), 1)
 
     def test_other_text_while_waiting_is_not_an_answer(self):
@@ -193,13 +193,13 @@ class StreamBotTests(unittest.TestCase):
     def test_timeout_counts_as_no(self):
         self.make(timeout=0.2)
         self.say("@w +stream go")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ok, waiting for you")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nok, waiting for you")))
         self.assertTrue(self.has("timed out"))
 
     def test_policy_block_and_allow_rule(self):
         self.make(allow=["npm test"])
         self.say("@w +stream go")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
         self.assertFalse(self.has("wants to:"))  # on the allow list: no question
         self.backend.action = {"command": "sudo reboot"}
         self.say("again")
@@ -218,7 +218,7 @@ class StreamBotTests(unittest.TestCase):
         self.say("@w +stream go")
         self.assertTrue(wait_for(lambda: self.has("wants to:")))
         self.say("yes")
-        self.assertTrue(wait_for(lambda: self.has("[@w] ran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
         self.say("!mode w off")
         self.assertTrue(self.has("back to normal chat"))
         self.say("hello")

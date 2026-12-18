@@ -16,6 +16,28 @@ def agent(**kw):
     return base
 
 
+class ShowToolCallsTests(unittest.TestCase):
+    def test_off_by_default_so_the_chat_only_gets_the_answer(self):
+        self.assertFalse(parse_config({"agent": [agent()]}).agents[0].show_tool_calls)
+
+    def test_an_agent_can_turn_it_on_and_defaults_apply(self):
+        self.assertTrue(parse_config({"agent": [agent(show_tool_calls=True)]}).agents[0].show_tool_calls)
+        cfg = parse_config({"defaults": {"show_tool_calls": True}, "agent": [agent(name="x"),
+                            agent(name="y", show_tool_calls=False)]})
+        self.assertEqual([a.show_tool_calls for a in cfg.agents], [True, False])
+
+    def test_it_must_be_true_or_false(self):
+        with self.assertRaises(ConfigError):
+            parse_config({"agent": [agent(show_tool_calls="yes")]})
+
+    def test_the_setting_reaches_the_bot(self):
+        os.environ["TOK_A"] = "x"
+        for value in (False, True):
+            cfg = parse_config({"agent": [agent(show_tool_calls=value)]})
+            with tempfile.TemporaryDirectory() as home:
+                self.assertEqual(build_bot(cfg.agents[0], cfg.defaults, home).show_tools, value)
+
+
 class ParseTests(unittest.TestCase):
     def test_minimal_agent_gets_defaults(self):
         cfg = parse_config({"agent": [agent()]})

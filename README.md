@@ -121,8 +121,8 @@ be switched to a mode where the agent runs commands and edits files. The mode de
 | `+chat` | Chat | Nothing runs. Every new session starts here. |
 | `+default` (also `+ask`, `+stream`) | Approval | **You**, before every risky action: reply `yes`, `no` or `always`. |
 | `+plan` | Plan | Nothing runs. The agent explores and writes a plan; reply `yes` to carry it out. |
-| `+edits` | Edits | File edits go through (and are listed); commands still ask you. |
-| `+auto` | Auto | **Claude's own classifier.** Nothing asks you; every command is listed afterwards. |
+| `+edits` | Edits | File edits go through (and are logged); commands still ask you. |
+| `+auto` | Auto | **Claude's own classifier.** Nothing asks you; every command is written to `audit.log`. |
 | `+danger` | Dangerous | **Nobody.** No permission checks. Needs `whatsclaw allow-dangerous` first (below). |
 
 Use them as `+plan` (the session you used last) or `@dev +auto fix the failing test`. `!mode` shows the current
@@ -188,13 +188,13 @@ Answering requests:
 | `!pending` | Show the request that is waiting. |
 | `!stop` | Cancel the running task. |
 
-A request looks like this:
-```
+A request looks like this (the command is in a code block, so symbols like `*` are shown exactly as written):
+````
 🔐 #3 [@dev] wants to:
-npm test
+```npm test```
 
 Reply yes / no / always
-```
+````
 
 How it stays safe:
 - **One question at a time.** A bare `yes` always means the request on screen. While one is open, any
@@ -214,7 +214,11 @@ How it stays safe:
 - **Enabling from chat means anyone who can message your agent can turn on approval modes and `+auto`.** WhatsApp only
   lets you chat with your own agent, but if your unlocked phone is taken, that takes two messages. Set
   `allow_stream = false` (and `allow_auto = false`) to prevent it. Dangerous mode is never enabled from chat.
-- Only one tool task runs per agent at a time. Progress is sent in batches (WhatsApp allows 12 messages a minute).
+- Only one tool task runs per agent at a time.
+- **Only the answer reaches the chat.** The actions the agent takes (`find ...`, `npm test`) are not sent as messages;
+  you only get the questions that need your yes or no, and the final reply. Every action is still written to
+  `audit.log`. To see them live as well, set `show_tool_calls = true` for an agent (or under `[defaults]`); they are then
+  sent in batches, because WhatsApp allows 12 messages a minute.
 
 Windows is untested.
 
@@ -344,7 +348,8 @@ kind, so they can change under you; a full name stays fixed.)
 | `!model` / `!model work haiku` | Show this session's model, or set another session's. |
 | `!models` | The models you can pick and the current default. |
 
-A session that picked its own model shows it in its replies, like `[@work · auto · opus]`. The model is kept with the
+Every reply starts with a tag line, like `[@work · auto]` (or `[@work · auto · opus]` once the session picked its own
+model), and the answer follows on the next line. The model is kept with the
 session across restarts and works in every mode. Switching mid-conversation keeps the conversation (tested with
 haiku, sonnet and opus in one session). Bigger models use your Claude plan faster, and `xhigh` / `max` effort costs more.
 

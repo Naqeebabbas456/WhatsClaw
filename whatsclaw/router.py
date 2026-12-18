@@ -83,11 +83,11 @@ STREAM_NOTICE = ("\n\nHeads-up: agent chats are not end-to-end encrypted, so com
 SWITCHED = {
     "plan": "Plan mode is on for @{name}: the agent explores and writes a plan, and nothing runs until you say yes. "
             "Send the task.",
-    "edits": "Edits mode is on for @{name}: file edits go through without asking and are listed; commands still ask.",
+    "edits": "Edits mode is on for @{name}: file edits go through without asking; commands still ask.",
     "auto": "Auto mode is on for @{name}: Claude decides what is safe and runs it without asking you. Every command "
-            "is listed. +default goes back to asking, !stop cancels a task.",
+            "is recorded in audit.log. +default goes back to asking, !stop cancels a task.",
     "danger": "\u26A0 DANGEROUS mode is on for @{name} for {minutes} minutes: no permission checks at all. Every "
-              "command is listed. +default goes back to asking, !stop cancels a task.",
+              "command is recorded in audit.log. +default goes back to asking, !stop cancels a task.",
 }
 
 
@@ -474,7 +474,7 @@ class Router:
             return Reply("Stream sessions run in the background; please send that again.")
         model, chosen, stale = self.model_for(name)  # once per turn: it may drop a model that is no longer allowed
         reply = self._ask(name, body, attachments, io if mode != CHAT else None, mode, model)
-        reply.text = f"{tag(name, mode, model if chosen else None)} " + reply.text + notice + stale
+        reply.text = f"{tag(name, mode, model if chosen else None)}\n" + reply.text + notice + stale
         if mode == PLAN:
             back = self.store.return_mode(name)
             self._plan = (name, self.clock() + PLAN_SECONDS)

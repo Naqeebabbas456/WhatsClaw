@@ -432,7 +432,8 @@ secrets or run harmful commands. WhatsClaw blocks a short list of things (sudo, 
 but that is a best-effort filter, not a sandbox. WhatsApp chats are not end-to-end encrypted.
 
 Only turn this on for a computer or a virtual machine you could afford to lose. It lasts
-{minutes} minutes per session, and every command is listed in the chat and in the agent's audit log."""
+{minutes} minutes per session, and every command is written to the agent's audit log (and sent to the chat
+when show_tool_calls is true)."""
 
 
 SEND_WARNING = """\

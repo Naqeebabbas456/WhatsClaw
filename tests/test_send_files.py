@@ -166,7 +166,7 @@ class AgentSendTests(Tmp):
         r = self.router(f'Here it is.\n<send file="{p}"/>')
         reply = r.handle("send me my cv")
         self.assertEqual([(f.path, f.name) for f in reply.files], [(p, "CV (updated email).pdf")])
-        self.assertEqual(reply.text, "[@main] Here it is.")
+        self.assertEqual(reply.text, "[@main]\nHere it is.")
         self.assertEqual(self.audit[0][2], "sent (asked for by the agent)")
         self.assertTrue(os.path.isfile(p))
 

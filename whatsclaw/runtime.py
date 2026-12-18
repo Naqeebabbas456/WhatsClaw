@@ -135,5 +135,5 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),
-               housekeeping=lambda: purge(workspaces, agent.keep_files_days),
+               housekeeping=lambda: purge(workspaces, agent.keep_files_days), show_tools=agent.show_tool_calls,
                **bot_options)
