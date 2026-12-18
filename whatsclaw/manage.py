@@ -359,6 +359,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
             shutil.rmtree(scratch, ignore_errors=True)
         show("ok", f"default model: {C.effective_model(a, cfg.defaults) or 'the CLI default'}")
         _dangerous_status(a, home, show)
+        _send_status(a, home, show)
         if a.stt:
             if importlib.util.find_spec("faster_whisper"):
                 show("ok", "voice notes: faster-whisper installed")
@@ -385,6 +386,14 @@ def _settings(home, name):
     return AgentSettings(os.path.join(C.agent_dir(home, name), "settings.json"))
 
 
+def _audit(home, name, action, outcome):
+    """A line in the agent's audit.log for a change a person made at the terminal."""
+    from .approvals import Audit
+
+    Audit(os.path.join(C.agent_dir(home, name), "audit.log")).write(session="-", tool="guard", action=action,
+                                                                    outcome=outcome)
+
+
 def _authorized(home, name):
     s = _settings(home, name)
     return s.get("allow_dangerous") is True and guard.verify(home, name, s.get("dangerous_auth"))
@@ -398,6 +407,20 @@ def _dangerous_status(agent, home, show):
                      f"locked. If you want it, run: whatsclaw allow-dangerous {agent.name}")
     else:
         show("ok", "dangerous mode: locked")
+
+
+def _send_status(agent, home, show):
+    s = _settings(home, agent.name)
+    valid = s.get("allow_send_files") is True and guard.verify(home, agent.name, s.get("send_auth"), purpose="allow-send")
+    if valid:
+        show("warn", f"sending computer files is ALLOWED: the agent sends files when asked, and !send works from any "
+                     f"folder. Turn it off: whatsclaw disallow-send {agent.name}")
+    elif s.get("allow_send_files") is True or agent.allow_send_files is True:
+        show("fail", "a file says sending computer files is allowed, but there is no valid unlock record, so it is OFF. "
+                     "Someone may have edited settings.json or config.toml by hand. To clear it, run: whatsclaw "
+                     f"disallow-send {agent.name}   (then allow-send again if you want it)")
+    else:
+        show("ok", "sending computer files: !send works in the allowed folders only; the agent can't send them")
 
 
 DANGER_WARNING = """\
@@ -462,6 +485,7 @@ def cmd_allow_dangerous(args, home, out=print, ask=input, env=os.environ, stdin=
     settings = _settings(home, agent.name)
     settings.set("dangerous_auth", guard.sign(home, agent.name, create=True))
     settings.set("allow_dangerous", True)
+    _audit(home, agent.name, "allow-dangerous", "turned ON by a person at a terminal")
     try:
         C.set_agent_key(home, agent.name, "allow_dangerous", True)
         where = f"settings and {C.config_path(home)}"
@@ -497,6 +521,7 @@ def cmd_allow_send(args, home, out=print, ask=input, env=os.environ, stdin=None,
     settings = _settings(home, agent.name)
     settings.set("send_auth", guard.sign(home, agent.name, create=True, purpose="allow-send"))
     settings.set("allow_send_files", True)
+    _audit(home, agent.name, "allow-send", "turned ON by a person at a terminal")
     try:
         C.set_agent_key(home, agent.name, "allow_send_files", True)
         where = f"settings and {C.config_path(home)}"
@@ -517,6 +542,7 @@ def cmd_disallow_send(args, home, out=print, env=os.environ):
     settings = _settings(home, agent.name)
     settings.set("allow_send_files", False)
     settings.set("send_auth", None)
+    _audit(home, agent.name, "disallow-send", "turned OFF")
     try:
         C.set_agent_key(home, agent.name, "allow_send_files", False)
     except C.ConfigError:
@@ -534,6 +560,7 @@ def cmd_disallow_dangerous(args, home, out=print, env=os.environ):
     settings = _settings(home, agent.name)
     settings.set("allow_dangerous", False)
     settings.set("dangerous_auth", None)
+    _audit(home, agent.name, "disallow-dangerous", "turned OFF")
     try:
         C.set_agent_key(home, agent.name, "allow_dangerous", False)
     except C.ConfigError:

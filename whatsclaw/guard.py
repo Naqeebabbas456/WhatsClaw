@@ -15,6 +15,9 @@ import hashlib
 import hmac
 import os
 import secrets
+import shlex
+import subprocess
+import sys
 
 AGENT_ENV = "WHATSCLAW_AGENT"
 
@@ -60,11 +63,56 @@ def verify(home, agent, token, purpose="allow-dangerous"):
     return bool(expected and token and hmac.compare_digest(expected, str(token)))
 
 
-def require_human(env=os.environ, stdin=None, stdout=None):
-    import sys
+def process_ancestors(pid=None, run=subprocess.run, limit=25):
+    """Command lines of this process's parents, nearest first (macOS and Linux; an empty list where it can't tell)."""
+    if sys.platform == "win32":
+        return []
+    pid, found = pid or os.getppid(), []
+    for _ in range(limit):
+        try:
+            r = run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            break
+        parts = (r.stdout or "").strip().split(None, 1)
+        if r.returncode != 0 or len(parts) < 2 or not parts[0].isdigit():
+            break
+        found.append(parts[1])
+        if int(parts[0]) <= 1:
+            break
+        pid = int(parts[0])
+    return found
+
+
+def is_bridge(command):
+    """True for the command line of a running `whatsclaw run` (also plain `whatsclaw`, or `python -m whatsclaw run`)."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    for i, token in enumerate(tokens):
+        rest = None
+        if os.path.basename(token).lower() in ("whatsclaw", "whatsclaw.exe"):
+            rest = tokens[i + 1:]
+        elif token == "-m" and tokens[i + 1:i + 2] == ["whatsclaw"]:
+            rest = tokens[i + 2:]
+        if rest is not None and (not rest or rest[0] == "run"):
+            return True
+    return False
+
+
+def require_human(env=os.environ, stdin=None, stdout=None, ancestors=None):
+    """Refuse unless a person is running this at a terminal of their own.
+
+    Three independent checks, so that defeating one is not enough: the environment marker every agent process
+    carries, a real terminal, and (macOS and Linux) that this process is not a descendant of the running
+    `whatsclaw run`, which is where every agent command comes from, even one that removed the marker or faked a
+    terminal. `ancestors` is a function returning the parents' command lines (a test passes its own)."""
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     if env.get(AGENT_ENV):
         raise GuardError("This command can't be run by an agent. Run it yourself, in a terminal on this computer.")
+    if any(is_bridge(c) for c in (ancestors or process_ancestors)()):
+        raise GuardError("This command can't be run from inside a running WhatsClaw agent. Open a separate terminal "
+                         "window on this computer and run it there yourself.")
     if not (getattr(stdin, "isatty", lambda: False)() and getattr(stdout, "isatty", lambda: False)()):
         raise GuardError("This command needs a real terminal (it asks you to type a code). "
                          "Open a terminal on this computer and run it there yourself.")

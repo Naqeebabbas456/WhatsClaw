@@ -41,6 +41,7 @@ _FILES = (r"(?:config\.toml(?:\.bak)?|guard\.key|keys(?![\w.-])|(?:agents/[^/\s'
           r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock))")
 GUARDED = [re.compile(p) for p in (
     r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|allow-send|disallow-send|deps|doctor|run|list|help|model)\b",
+    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?[\"']?(\s|$)",   # any use of the whatsclaw program, however its arguments are written
     r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"allow[-_]send", r"send_auth", r"guard\.key",
     r"\.whatsclaw/" + _FILES, r"\.whatsclaw/?(?=$|[\s;&|\"'`)])",
 )]
@@ -261,7 +262,7 @@ def claude_deny_rules(home, extra=()):
     rules = ["Bash(sudo *)", "Bash(doas *)", "Bash(mkfs*)", "Bash(dd if=*)", "Bash(rm -rf /*)", "Bash(rm -rf ~*)",
              "Bash(rm -rf $HOME*)", "Bash(*| sh)", "Bash(*| bash)", "Bash(*| zsh)",
              "Bash(whatsclaw *)", "Bash(*whatsclaw allow*)", "Bash(*allow-dangerous*)", "Bash(*allow_dangerous*)",
-             "Bash(*dangerous_auth*)", "Bash(*allow-send*)", "Bash(*allow_send*)", "Bash(*send_auth*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
+             "Bash(*/whatsclaw *)", "Bash(*/whatsclaw)", "Bash(*dangerous_auth*)", "Bash(*allow-send*)", "Bash(*allow_send*)", "Bash(*send_auth*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
     for target in ("config.toml*", "keys*", "agents/*/settings.json*", "agents/*/sessions.json*",
                    "agents/*/state.json*", "agents/*/audit.log*", "settings.json*", "sessions.json*", "state.json*",
                    "audit.log*"):

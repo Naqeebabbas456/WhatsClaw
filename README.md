@@ -278,6 +278,19 @@ the agent is told where, so an agent that can read files still gets all of it.
   tells the agent it may reply with `<send file="/full/path"/>`, and WhatsClaw uploads that file through the same
   checks and audit log. That means an agent that was tricked by a document or web page could also send a file, so
   keep the switch off when you don't need it.
+  **How an agent is kept from switching this on for itself** (the same layers protect dangerous mode):
+  1. `whatsclaw allow-send` refuses unless it runs at a real terminal, without the marker every agent process
+     carries, and (macOS and Linux) *not as a descendant of the running `whatsclaw run`*, which is where every agent
+     command comes from, even one that removed the marker or faked a terminal. Run it in a separate terminal window.
+  2. It needs a code typed back, and the unlock is stored with a signature made from `guard.key`, so editing
+     `settings.json` or `config.toml` by hand unlocks nothing. A hand-edited flag is ignored, written to the
+     agent's `audit.log` once, shown as a warning, and flagged by `whatsclaw doctor`.
+  3. Agents can't run the `whatsclaw` program at all, in any spelling, or read or edit `guard.key`, `settings.json`,
+     `config.toml` or the audit log (approval mode checks every command; auto and dangerous mode pass Claude deny
+     rules). Turning sending on or off is written to the audit log.
+  This is a barrier, not a sandbox: an agent in dangerous mode runs as your user, and a determined one with shell
+  access could still find a way around pattern checks. If that matters, run the agents under a separate operating
+  system user or in a VM, so they can't read `guard.key` at all.
 - **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
   `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).
 - Up to 5 files per reply, sent a couple of seconds apart (WhatsApp allows 12 sends a minute).

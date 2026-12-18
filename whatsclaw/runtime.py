@@ -98,12 +98,28 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
         gate = Gatekeeper(Policy(agent.allow, agent.deny, protected=[home]), Broker(timeout=agent.approval_timeout),
                           Audit(os.path.join(data, "audit.log")))
 
+    tampered = set()
+
+    def unlocked(flag, token, purpose, what):
+        """True only for a valid signed unlock. A flag set without one means the file was edited by hand: refuse,
+        and say so once in the audit log (and on screen), because an agent trying to unlock itself looks like that."""
+        claimed = settings.get(flag) is True
+        ok = claimed and guard.verify(home, agent.name, settings.get(token), purpose=purpose)
+        if claimed and not ok and flag not in tampered:
+            tampered.add(flag)
+            Audit(os.path.join(data, "audit.log")).write(
+                session="-", tool="guard", action=f"settings.json says {what} is allowed, but it has no valid signature",
+                outcome="ignored: edited by hand? only 'whatsclaw " + purpose + "' at a terminal can turn this on")
+            if warn:
+                warn(f"agent {agent.name}: settings say {what} is allowed but the signature is invalid, so it stays off. "
+                     f"Someone edited settings.json by hand. Run 'whatsclaw {purpose}' yourself if you want it on.")
+        return ok
+
     def dangerous_allowed():
-        return settings.get("allow_dangerous") is True and guard.verify(home, agent.name, settings.get("dangerous_auth"))
+        return unlocked("allow_dangerous", "dangerous_auth", "allow-dangerous", "dangerous mode")
 
     def send_allowed():
-        return settings.get("allow_send_files") is True and guard.verify(
-            home, agent.name, settings.get("send_auth"), purpose="allow-send")
+        return unlocked("allow_send_files", "send_auth", "allow-send", "sending computer files")
 
     router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about,
                     stream_enabled=enabled, stream_locked=locked,
