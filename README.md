@@ -41,6 +41,14 @@ Works on **macOS, Linux and Windows** (Python 3.9+). Tests run on all three in C
    | Install | `.venv/bin/pip install -e ".[voice]"` | `.venv\Scripts\pip install -e ".[voice]"` |
    | Command | `.venv/bin/whatsclaw` | `.venv\Scripts\whatsclaw` |
 
+   From a fresh download (GitHub) that is:
+   ```
+   git clone <repo-url> WhatsClaw && cd WhatsClaw
+   python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+   pip install -e ".[voice]"
+   whatsclaw --help                                         # every command, agent type and WhatsApp command
+   ```
+
 4. Add each agent (it asks for what it needs and tests the key before saving):
    ```
    whatsclaw add
@@ -64,10 +72,17 @@ background service is not built in yet; use `launchd`, `systemd`, Task Scheduler
 | `whatsclaw remove NAME` | Remove an agent. Its saved key and data are deleted only if you ask (`--delete-key`, `--delete-data`). |
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
+| `whatsclaw --help` | Every terminal command, the agent types you can add, and every WhatsApp command. `whatsclaw COMMAND --help` shows one command's options. |
+| `whatsclaw help [chat\|agents]` | The same, or just the WhatsApp commands (`chat`) or the agent types (`agents`). |
+| `whatsclaw --version` | The installed version. |
+
+Running `whatsclaw` with no arguments starts your agents; if nothing is set up yet (a fresh download), it shows the
+help and tells you to start with `whatsclaw add`.
 
 In the WhatsApp chat: `@name message` (use or create a session), `!sessions`, `!forget name`,
 `!agents` (every agent on this host and its state), `!help`. In stream mode also `@name +stream message`,
 `+stream`, `+chat`, `!stop`, `!pending`, `!mode name off` and `!stream disable` (see below).
+The full list is also printed by `whatsclaw help chat`, and by sending `!help` to your agent.
 
 ## Stream mode: commands with your approval
 Normal sessions have no tools: the agent can only talk (and read the files you send). A **stream session**

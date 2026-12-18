@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from .approvals import parse_answer
+from .commands import whatsapp_help
 from .compat import safe_component
 from .media import compose_prompt
 from .outbound import materialize
@@ -34,17 +35,7 @@ CONFIRM_SECONDS = 300
 MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(off|stream)$", re.I)
 
 
-HELP = ("@name message - use (or create) the session called name\n"
-        "message - continue the last session you used\n"
-        "!sessions - list your sessions\n"
-        "!forget name - stop resuming a session\n"
-        "!agents - list the agents on this host\n"
-        "@name +stream message - let the agent use tools; you approve each action (yes / no / always)\n"
-        "+stream - stream mode for the session you used last\n"
-        "+chat - back to normal chat (no tools)\n"
-        "!stop - cancel a running task\n"
-        "!mode name off - leave stream mode\n"
-        "!stream disable - turn stream mode off for this agent")
+HELP = whatsapp_help()
 
 STREAM_OFF = ("Stream mode is locked for this agent (allow_stream = false in config.toml). To allow it, remove that "
               "line or set it to true, then restart WhatsClaw.")
