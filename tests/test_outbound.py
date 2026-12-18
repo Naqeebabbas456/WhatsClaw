@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import docx
 
@@ -78,7 +79,8 @@ class OutboundTest(unittest.TestCase):
 
     def test_new_files_docx_from_markdown_and_pdf_fallback(self):
         reply = 'Here.\n<file name="New CV.docx"># Jane\n- built **things**\n1. first</file><file name="cv.pdf">hello</file>'
-        text, files = materialize(reply, os.path.join(self.d, "o"), [])
+        with mock.patch("whatsclaw.office.find_soffice", return_value=None):  # no LibreOffice here
+            text, files = materialize(reply, os.path.join(self.d, "o"), [])
         self.assertEqual([f.name for f in files], ["New CV.docx", "cv.docx"])
         self.assertIn("can't make PDFs", text)
         self.assertEqual(texts(files[0].path), ["Jane", "built things", "first"])

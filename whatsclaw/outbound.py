@@ -2,10 +2,12 @@
 
 The model can include, anywhere in its reply:
 
-  <file name="Name.docx"> ...markdown... </file>        a new file (docx is built from Markdown;
-                                                         md/txt/csv/json/xml/html are sent as-is)
+  <file name="Name.docx"> ...markdown... </file>        a new file (docx, pdf, xlsx and pptx are built from
+                                                         Markdown; md/txt/csv/json/xml/html are sent as-is)
   <docx_edits file="cv.docx"> [ {"op":"replace","index":3,"text":"..."} ] </docx_edits>
-                                                         edit a DOCX the user sent, keeping its layout
+  <xlsx_edits file="data.xlsx"> [ {"op":"set","cell":"B2","value":42} ] </xlsx_edits>
+  <pptx_edits file="deck.pptx"> [ {"op":"replace","slide":3,"index":5,"text":"..."} ] </pptx_edits>
+                                                         edit a file the user sent, keeping its layout
   <send file="outbox/report.pdf"/>                       send a file you already wrote into outbox/
 
 Everything outside the tags is the chat message.
@@ -21,20 +23,30 @@ from .media import safe_name
 
 PROTOCOL = (
     "You can send files back to the user. To send a NEW file, write "
-    '<file name="Name.docx">content in Markdown</file> (.docx is built from Markdown; .md .txt .csv .json '
-    "are sent as written; you cannot make PDFs, so use .docx). To EDIT a .docx the user sent, write "
-    '<docx_edits file="their-file.docx">[{"op":"replace","index":3,"text":"new text"},'
-    '{"op":"insert_after","index":7,"text":"extra line"},{"op":"delete","index":9}]</docx_edits> '
-    "using the [n] paragraph numbers you were given; this keeps their formatting. For a PDF or other "
-    "document, return the full updated content as a new .docx file. Put a short summary of what you "
-    "changed outside the tags. Never describe a file you did not actually include. If you can write files, "
-    'you may also send any file you saved in the outbox/ folder with <send file="outbox/NAME"/> '
-    "(any type, up to 16 MB)."
+    '<file name="Name.ext">content</file>. The content is Markdown for .docx and .pdf (# headings, - bullets, '
+    "**bold**); for .xlsx a Markdown table or CSV rows, where '## Sheet name' starts each sheet; for .pptx "
+    "'## Slide title' then '- bullets' (a line 'Notes: ...' adds speaker notes); .md .txt .csv .json .xml "
+    ".html are sent as written. To EDIT a file the user sent while keeping its layout, use the numbers you "
+    "were shown: for .docx "
+    '<docx_edits file="x.docx">[{"op":"replace","index":3,"text":"new"},{"op":"insert_after","index":7,'
+    '"text":"extra"},{"op":"delete","index":9}]</docx_edits> with the [n] paragraph numbers; for .xlsx '
+    '<xlsx_edits file="x.xlsx">[{"op":"set","sheet":"Sheet1","cell":"B2","value":42},'
+    '{"op":"formula","cell":"B10","formula":"=SUM(B2:B9)"},{"op":"append_row","values":["a",1]},'
+    '{"op":"add_sheet","name":"Totals"},{"op":"delete_row","row":4}]</xlsx_edits> with the cell addresses '
+    "(rows r<n>, columns A, B, C); for .pptx "
+    '<pptx_edits file="x.pptx">[{"op":"replace","slide":3,"index":5,"text":"new"},'
+    '{"op":"add_slide","title":"T","bullets":["a","b"]},{"op":"delete_slide","slide":4}]</pptx_edits> '
+    "with the [slide.n] numbers. A PDF cannot be edited in place: return its updated content as a new "
+    ".docx or .pdf file. Put a short summary of what you changed outside the tags. Never describe a file "
+    "you did not actually include. If you can write files, you may also send any file you saved in the "
+    'outbox/ folder with <send file="outbox/NAME"/> (any type, up to 16 MB).'
 )
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 FILE_RE = re.compile(r'<file\s+name="([^"]+)"\s*>(.*?)</file>', re.S)
 EDIT_RE = re.compile(r'<docx_edits(?:\s+file="([^"]*)")?\s*>(.*?)</docx_edits>', re.S)
+XLSX_EDIT_RE = re.compile(r'<xlsx_edits(?:\s+file="([^"]*)")?\s*>(.*?)</xlsx_edits>', re.S)
+PPTX_EDIT_RE = re.compile(r'<pptx_edits(?:\s+file="([^"]*)")?\s*>(.*?)</pptx_edits>', re.S)
 TEXT_EXTS = {".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv",
              ".json": "application/json", ".xml": "text/xml", ".html": "text/html"}
 MAX_FILES = 5
@@ -78,50 +90,111 @@ def resolve_outbox_file(raw, outdir):
     return path, ""
 
 
-def materialize(text, outdir, attachments=()):
-    """Return (chat_text, [OutFile]). Never raises on bad model output; explains problems instead."""
-    notes, files = [], []
-    os.makedirs(outdir, exist_ok=True)
-    docs_in = [a for a in attachments if a.name.lower().endswith(".docx")]
+def _ops(body):
+    ops = json.loads(body)
+    if isinstance(ops, dict):
+        ops = ops.get("ops", [ops])
+    if not isinstance(ops, list):
+        raise ValueError("ops must be a list")
+    return ops
 
-    for m in EDIT_RE.finditer(text):
+
+def _apply_edits(regex, ext, mime, text, attachments, outdir, applier, notes, files, extra_note=None):
+    """Run every <..._edits> block of one type against the matching file the user sent."""
+    sources = [a for a in attachments if a.name.lower().endswith(ext)]
+    for m in regex.finditer(text):
         target, body = m.group(1), m.group(2).strip()
-        src = next((a for a in docs_in if a.name == target), docs_in[-1] if docs_in else None)
+        src = next((a for a in sources if a.name == target), sources[-1] if sources else None)
         if src is None:
-            notes.append("I can only edit a .docx you sent in this chat.")
+            notes.append(f"I can only edit a {ext} file you sent in this chat.")
             continue
         try:
-            ops = json.loads(body)
-            if isinstance(ops, dict):
-                ops = ops.get("ops", [ops])
+            ops = _ops(body)
         except ValueError:
             notes.append("My edit instructions were malformed, so no file was produced.")
             continue
-        name = os.path.splitext(src.name)[0] + "-updated.docx"
+        name = os.path.splitext(src.name)[0] + "-updated" + ext
         dst = os.path.join(outdir, name)
-        applied, problems = apply_docx_edits(src.path, ops, dst)
-        files.append(OutFile(dst, name, DOCX_MIME))
+        try:
+            applied, problems = applier(src.path, ops, dst)
+        except Exception as e:  # noqa: BLE001  (a damaged file must not break the reply)
+            notes.append(f"I could not edit {src.name} ({type(e).__name__}).")
+            continue
+        files.append(OutFile(dst, name, mime))
         if problems:
             notes.append(f"{len(problems)} edit(s) could not be applied.")
+        if extra_note:
+            hint = extra_note(src.path)
+            if hint:
+                notes.append(hint)
+
+
+def _lossy_note(path):
+    from .sheets import lossy_parts
+
+    lost = lossy_parts(path)
+    return (f"Note: the original had {', '.join(lost)}, which may be missing from the edited copy."
+            if lost else "")
+
+
+def _new_file(raw, body, outdir, notes, files):
+    from . import office
+    from .sheets import csv_safe, markdown_to_xlsx
+    from .slides import markdown_to_pptx
+
+    name = safe_name(raw, "file.txt")
+    stem, ext = os.path.splitext(name)
+    ext = ext.lower()
+    if ext == ".pdf":
+        import tempfile
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_docx = os.path.join(tmp, stem + ".docx")
+                markdown_to_docx(body, tmp_docx)
+                dst = office.convert(tmp_docx, "pdf", outdir)
+            files.append(OutFile(dst, stem + ".pdf", "application/pdf"))
+            return
+        except office.ConvertError as e:
+            why = "LibreOffice isn't installed" if not office.available() else str(e)
+            notes.append(f"I can't make PDFs here ({why}), so I made an editable .docx instead.")
+            name, ext = stem + ".docx", ".docx"
+    elif ext not in (".docx", ".xlsx", ".pptx") and ext not in TEXT_EXTS:
+        name, ext = stem + ".txt", ".txt"
+    dst = os.path.join(outdir, name)
+    if ext == ".docx":
+        markdown_to_docx(body, dst)
+        files.append(OutFile(dst, name, DOCX_MIME))
+    elif ext == ".xlsx":
+        markdown_to_xlsx(body, dst)
+        files.append(OutFile(dst, name, MIMES[".xlsx"]))
+    elif ext == ".pptx":
+        markdown_to_pptx(body, dst)
+        files.append(OutFile(dst, name, MIMES[".pptx"]))
+    else:
+        with open(dst, "w", encoding="utf-8") as f:
+            f.write(csv_safe(body) if ext == ".csv" else body)
+        files.append(OutFile(dst, name, TEXT_EXTS[ext]))
+
+
+def materialize(text, outdir, attachments=()):
+    """Return (chat_text, [OutFile]). Never raises on bad model output; explains problems instead."""
+    from .sheets import apply_xlsx_edits
+    from .slides import apply_pptx_edits
+
+    notes, files = [], []
+    os.makedirs(outdir, exist_ok=True)
+
+    _apply_edits(EDIT_RE, ".docx", DOCX_MIME, text, attachments, outdir, apply_docx_edits, notes, files)
+    _apply_edits(XLSX_EDIT_RE, ".xlsx", MIMES[".xlsx"], text, attachments, outdir, apply_xlsx_edits, notes, files,
+                 _lossy_note)
+    _apply_edits(PPTX_EDIT_RE, ".pptx", MIMES[".pptx"], text, attachments, outdir, apply_pptx_edits, notes, files)
 
     for m in FILE_RE.finditer(text):
-        raw, body = m.group(1), m.group(2).strip("\n")
-        name = safe_name(raw, "file.txt")
-        stem, ext = os.path.splitext(name)
-        ext = ext.lower()
-        if ext == ".pdf":
-            name, ext = stem + ".docx", ".docx"
-            notes.append("I can't make PDFs, so I made an editable .docx instead.")
-        elif ext != ".docx" and ext not in TEXT_EXTS:
-            name, ext = stem + ".txt", ".txt"
-        dst = os.path.join(outdir, name)
-        if ext == ".docx":
-            markdown_to_docx(body, dst)
-            files.append(OutFile(dst, name, DOCX_MIME))
-        else:
-            with open(dst, "w", encoding="utf-8") as f:
-                f.write(body)
-            files.append(OutFile(dst, name, TEXT_EXTS[ext]))
+        try:
+            _new_file(m.group(1), m.group(2).strip("\n"), outdir, notes, files)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"I could not make {os.path.basename(m.group(1))} ({type(e).__name__}).")
 
     sent = set()
     for m in SEND_RE.finditer(text):
@@ -134,7 +207,10 @@ def materialize(text, outdir, attachments=()):
             name = safe_name(os.path.basename(path), "file")
             files.append(OutFile(path, name, mime_for(name)))
 
-    clean = re.sub(r"\n{3,}", "\n\n", SEND_RE.sub("", EDIT_RE.sub("", FILE_RE.sub("", text)))).strip()
+    clean = text
+    for rx in (FILE_RE, EDIT_RE, XLSX_EDIT_RE, PPTX_EDIT_RE, SEND_RE):
+        clean = rx.sub("", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     if len(files) > MAX_FILES:
         notes.append(f"Only the first {MAX_FILES} files were sent.")
         files = files[:MAX_FILES]
