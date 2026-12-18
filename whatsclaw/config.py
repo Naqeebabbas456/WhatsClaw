@@ -40,8 +40,8 @@ KEYRING_SERVICE = "whatsclaw"
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
-              "allow_auto", "allow_dangerous", "allow_send_files", "turn_timeout", "danger_minutes", "models", "keep_files_days")
-INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days")
+              "allow_auto", "allow_dangerous", "allow_send_files", "send_roots", "turn_timeout", "danger_minutes", "models", "keep_files_days")
+INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days", "send_roots")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
             "max_parallel": 3, "backend": "claude-cli", "tools": "read", "keep_files_days": 30}
@@ -70,6 +70,7 @@ class AgentConfig:
     turn_timeout: int = 900      # seconds an auto or dangerous task may run before it is stopped
     danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
     keep_files_days: int = 30    # files you send (and files made for you) are deleted after this many days; 0 keeps them
+    send_roots: object = None  # folders !send may read from without `whatsclaw allow-send`; None: the default three; []: none
     models: list = field(default_factory=list)  # model names a chat may pick with +model (empty: the Claude aliases)
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
@@ -190,6 +191,11 @@ def _make_agent(raw, defaults, index):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ConfigError(f"agent {name}: {key} must be a list of strings")
         rules[key] = value
+    roots = merged.get("send_roots")
+    if roots is not None and (not isinstance(roots, list) or not all(isinstance(r, str) and r.strip() for r in roots)):
+        raise ConfigError(f"agent {name}: send_roots must be a list of folders, for example "
+                          "send_roots = [\"~/Desktop\", \"~/Documents\"] (an empty list turns manual !send off until you "
+                          "run whatsclaw allow-send)")
     listed = merged.get("models", [])
     if not isinstance(listed, list) or not all(isinstance(m, str) and m.strip() and not any(c.isspace() for c in m)
                                                 for m in listed):
@@ -202,7 +208,8 @@ def _make_agent(raw, defaults, index):
         system_prompt=merged.get("system_prompt") or None, tools=tools,
         stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
         allow_dangerous=merged.get("allow_dangerous"),
-        allow_send_files=merged.get("allow_send_files"), turn_timeout=limits["turn_timeout"],
+        allow_send_files=merged.get("allow_send_files"),
+        send_roots=list(roots) if roots is not None else None, turn_timeout=limits["turn_timeout"],
         danger_minutes=limits["danger_minutes"], keep_files_days=limits["keep_files_days"], models=list(listed),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 

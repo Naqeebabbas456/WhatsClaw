@@ -12,6 +12,7 @@ MAX_BYTES = 16 * 1024 * 1024
 BLOCKED_DIRS = {".ssh", ".aws", ".gnupg", ".kube", ".azure", "keychains"}
 BLOCKED_NAMES = {".netrc", ".git-credentials", ".npmrc", ".pypirc", "guard.key", "authorized_keys", "known_hosts"}
 BLOCKED_PREFIXES = (".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+DEFAULT_ROOTS = ("~/Desktop", "~/Documents", "~/Downloads")
 QUOTES = "\"'“”‘’`"
 
 
@@ -48,8 +49,27 @@ def _blocked_part(path):
     return None
 
 
-def check(raw, protected=(), max_bytes=MAX_BYTES):
-    """(real path, None) if the file may be sent, or (None, why not)."""
+def expand_roots(roots):
+    """The real folders for `send_roots` (None means the default three). Folders that don't exist are dropped."""
+    roots = DEFAULT_ROOTS if roots is None else roots
+    out = []
+    for r in roots:
+        path = os.path.realpath(os.path.expanduser(str(r).strip()))
+        if os.path.isdir(path) and path not in out:
+            out.append(path)
+    return out
+
+
+def _inside(path, folders):
+    path = os.path.normcase(path)
+    return any(path == f or path.startswith(f + os.sep) for f in (os.path.normcase(x) for x in folders))
+
+
+def check(raw, protected=(), max_bytes=MAX_BYTES, roots=None, hint=""):
+    """(real path, None) if the file may be sent, or (None, why not).
+
+    `roots` limits where the file may be (the state without `whatsclaw allow-send`); None allows anywhere.
+    `hint` is added to the refusal for a file outside them, to say how to allow it."""
     path = parse_path(raw)
     if not raw or not raw.strip():
         return None, "Tell me which file: !send /full/path/to/file (a path from your home folder also works)."
@@ -65,6 +85,9 @@ def check(raw, protected=(), max_bytes=MAX_BYTES):
         folder = os.path.realpath(folder)
         if real == folder or real.startswith(folder + os.sep):
             return None, "I won't send that: it is part of WhatsClaw's own settings."
+    if roots is not None and not _inside(real, roots):
+        where = ", ".join(os.path.basename(r) or r for r in roots) or "no folders"
+        return None, f"That file isn't in an allowed folder ({where}). {hint}".strip()
     if os.path.isdir(real):
         return None, f"{os.path.basename(real) or real} is a folder. Send a file inside it (for several, zip the folder first)."
     if not os.path.isfile(real):
