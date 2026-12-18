@@ -219,6 +219,13 @@ class Bot:
                 self.gate.broker.cancel()
                 self.client.send_text(sender, "Stopping the running task.")
             return True
+        if low in ("!stream disable", "!stream off"):
+            with self._active_lock:
+                handle = self.active
+            if handle is not None:  # turning stream mode off also stops a running task
+                handle.cancel()
+                self.gate.broker.cancel()
+            return False  # the router does the rest
         if low == "!pending":
             req = self.gate.broker.pending
             self.client.send_text(sender, f"Waiting for you: #{req.number} [@{req.session}] {req.summary[:300]}\n"

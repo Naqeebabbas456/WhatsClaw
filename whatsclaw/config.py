@@ -60,7 +60,7 @@ class AgentConfig:
     system_prompt: str = None
     tools: str = "read"
     stt: bool = True
-    allow_stream: bool = False   # lets "@name +stream" give this agent tools, with owner approval
+    allow_stream: object = None  # True: stream mode on. False: locked, chat can never turn it on. Unset: chat can enable it after a yes.
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
     deny: list = field(default_factory=list)   # text that blocks an action outright
@@ -157,6 +157,8 @@ def _make_agent(raw, defaults, index):
     if len(sources) != 1:
         raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
                           "(keys are never stored in config.toml itself)")
+    if merged.get("allow_stream") is not None and not isinstance(merged["allow_stream"], bool):
+        raise ConfigError(f"agent {name}: allow_stream must be true or false")
     timeout = merged.get("approval_timeout", 600)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 10 <= timeout <= 86400:
         raise ConfigError(f"agent {name}: approval_timeout must be a whole number of seconds from 10 to 86400")
@@ -172,7 +174,7 @@ def _make_agent(raw, defaults, index):
         token_env=merged.get("token_env") or None, token_file=merged.get("token_file") or None,
         token_keyring=bool(merged.get("token_keyring")), model=merged.get("model") or None,
         system_prompt=merged.get("system_prompt") or None, tools=tools,
-        stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream", False) is True,
+        stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 
 

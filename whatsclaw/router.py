@@ -8,15 +8,20 @@
   !agents         -> list the agents running on this host
   @name +stream message -> run the session in stream mode: the agent may use tools and asks you to
                            approve each risky action (reply yes / no / always); !stop cancels
+  +stream         -> same, for the session you used last (asks you to confirm the first time)
+  +chat           -> back to normal chat (no tools) for that session
   !mode name off  -> leave stream mode for a session
+  !stream disable -> turn stream mode off for the whole agent
   !help           -> list these commands
 """
 import os
 import re
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field
 
+from .approvals import parse_answer
 from .compat import safe_component
 from .media import compose_prompt
 from .outbound import materialize
@@ -24,6 +29,8 @@ from .replay import History
 
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
 STREAM_RE = re.compile(r"^\+stream\b\s*(.*)$", re.S | re.I)
+CHAT_RE = re.compile(r"^\+(?:chat|default)\b\s*(.*)$", re.S | re.I)
+CONFIRM_SECONDS = 300
 MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(off|stream)$", re.I)
 
 
@@ -33,14 +40,20 @@ HELP = ("@name message - use (or create) the session called name\n"
         "!forget name - stop resuming a session\n"
         "!agents - list the agents on this host\n"
         "@name +stream message - let the agent use tools; you approve each action (yes / no / always)\n"
+        "+stream - stream mode for the session you used last\n"
+        "+chat - back to normal chat (no tools)\n"
         "!stop - cancel a running task\n"
-        "!mode name off - leave stream mode")
+        "!mode name off - leave stream mode\n"
+        "!stream disable - turn stream mode off for this agent")
 
-STREAM_OFF = ("Stream mode is off for this agent. In config.toml add allow_stream = true to this agent's "
-              "[[agent]] section, then restart WhatsClaw.")
+STREAM_OFF = ("Stream mode is locked for this agent (allow_stream = false in config.toml). To allow it, remove that "
+              "line or set it to true, then restart WhatsClaw.")
+ENABLE_PROMPT = ("Stream mode isn't enabled for this agent yet. It lets the agent run commands and edit files on your "
+                 "computer, but only after you approve each action, and some things (like sudo) stay blocked. "
+                 "Enable it and switch @{name} to stream mode? Reply yes or no.")
 STREAM_NOTICE = ("\n\nHeads-up: agent chats are not end-to-end encrypted, so commands and their output pass through "
                  "WhatsApp. Don't run anything that prints passwords or keys. Every risky action will ask you first; "
-                 "reply yes / no / always. !stop cancels a task, '!mode {name} off' leaves stream mode.")
+                 "reply yes / no / always. !stop cancels a task, +chat goes back to normal chat.")
 
 
 @dataclass
@@ -58,20 +71,42 @@ class Reply:
 
 
 class Router:
-    def __init__(self, store, backend, workspaces, about=None, stream_enabled=False):
+    def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
+                 on_stream_change=None, clock=time.time):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
-        self.stream_enabled = stream_enabled  # the agent has allow_stream = true
+        self.stream_enabled = stream_enabled  # stream mode is on for this agent
+        self.stream_locked = stream_locked    # allow_stream = false: the chat may not turn it on
+        self.on_stream_change = on_stream_change  # called with True/False so the choice survives a restart
+        self.clock = clock
+        self._confirm = None  # (session name, expiry time) while we wait for a yes/no to enable stream mode
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
 
     def _target(self, t):
-        """(session name, message body, +stream flag) for an ordinary message."""
+        """(session name, message body, "stream" / "chat" / None) for an ordinary message."""
         m = NAME_RE.match(t)
         name, body = (m.group(1).lower(), (m.group(2) or "").strip()) if m else (self.store.last, t)
         sm = STREAM_RE.match(body)
-        return (name, sm.group(1).strip(), True) if sm else (name, body, False)
+        if sm:
+            return name, sm.group(1).strip(), "stream"
+        cm = CHAT_RE.match(body)
+        return (name, cm.group(1).strip(), "chat") if cm else (name, body, None)
+
+    def _set_stream_enabled(self, on):
+        self.stream_enabled = on
+        if self.on_stream_change:
+            self.on_stream_change(on)
+
+    def _finish_enable(self, name, yes):
+        if not yes:
+            return Reply("OK, stream mode stays off.")
+        self._set_stream_enabled(True)
+        self.store.set_stream(name, True)
+        self.store.set_last(name)
+        return Reply(f"Stream mode is enabled, and @{name} is now in stream mode. Send your instruction."
+                     + STREAM_NOTICE.format(name=name))
 
     def is_streaming(self, name):
         return bool(self.stream_enabled and getattr(self.backend, "streaming", False) and self.store.is_stream(name))
@@ -82,11 +117,22 @@ class Router:
         if not t or t.startswith("!"):
             return False
         name, body, flag = self._target(t)
-        return flag or self.is_streaming(name)
+        if flag == "stream":
+            return bool(self.stream_enabled and getattr(self.backend, "streaming", False))
+        return flag is None and self.is_streaming(name)
 
     def handle(self, text, attachments=(), io=None):
         t = text.strip()
         low = t.lower()
+        pending, self._confirm = self._confirm, None  # a question is only good for the very next message
+        if pending:
+            answer = parse_answer(t)
+            if self.clock() <= pending[1] and answer and answer[1] is None and answer[0] in ("yes", "no"):
+                return self._finish_enable(pending[0], answer[0] == "yes")
+        if low in ("!stream disable", "!stream off"):
+            self._set_stream_enabled(False)
+            return Reply("Stream mode is turned off for this agent (nothing can run commands now). "
+                         "Send +stream to turn it on again.")
         if low == "!sessions":
             names = ", ".join(self.store.names()) or "(none yet)"
             return Reply(f"Sessions: {names}\nCurrent: @{self.store.last}\n"
@@ -109,28 +155,36 @@ class Router:
                 return Reply(f"@{name} is back to normal chat (no tools).")
             t = f"@{name} +stream"
         name, body, flag = self._target(t)
-        if flag:
-            if not self.stream_enabled:
-                return Reply(STREAM_OFF)
+        notice = ""
+        if flag == "stream":
             if not getattr(self.backend, "streaming", False):
                 return Reply(f"The {self.backend.name} backend can't ask for approvals yet, so +stream isn't "
                              "available. Use a claude-cli agent for stream sessions.")
+            if not self.stream_enabled:
+                if self.stream_locked:
+                    return Reply(STREAM_OFF)
+                self._confirm = (name, self.clock() + CONFIRM_SECONDS)
+                return Reply(ENABLE_PROMPT.format(name=name))
             first = not self.store.is_stream(name)
             self.store.set_stream(name, True)
+            if first:
+                notice = STREAM_NOTICE.format(name=name)
             if not body:
                 self.store.set_last(name)
-                return Reply(f"Stream mode is on for @{name}." + (STREAM_NOTICE.format(name=name) if first else ""))
-            notice = STREAM_NOTICE.format(name=name) if first else ""
+                return Reply(f"Stream mode is on for @{name}." + notice)
+        elif flag == "chat":
+            self.store.set_stream(name, False)
+            if not body:
+                self.store.set_last(name)
+                return Reply(f"@{name} is back to normal chat (no tools).")
         elif not body:
             self.store.set_last(name)
             return Reply(f"Switched to @{name}. Your next messages go there.")
-        else:
-            notice = ""
         stream = self.is_streaming(name)
         if stream and io is None:
             return Reply("Stream sessions run in the background; please send that again.")
         reply = self._ask(name, body, attachments, io if stream else None)
-        reply.text = f"[@{name}] " + reply.text + (notice if flag else "")
+        reply.text = f"[@{name}] " + reply.text + notice
         return reply
 
     def _ask(self, name, body, attachments, io=None):

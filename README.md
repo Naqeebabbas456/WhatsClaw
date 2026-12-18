@@ -20,7 +20,7 @@ its own backend, its own sessions and its own files.
 - **Voice notes**, transcribed on your own machine with
   [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (no API key; the audio is deleted afterwards).
 - **Stream mode: run commands from WhatsApp, with your approval.** `@dev +stream fix the failing test`
-  lets a Claude agent use its tools. Every risky action is sent to you first and you answer `yes`, `no`
+  (or just `+stream`) lets a Claude agent use its tools. Every risky action is sent to you first and you answer `yes`, `no`
   or `always`. See [Stream mode](#stream-mode-commands-with-your-approval).
 - **Reliable replies.** Errors and timeouts never stop an agent; the poll position is saved, so messages
   sent while it was down are answered after a restart (up to 15 minutes old).
@@ -67,36 +67,50 @@ background service is not built in yet; use `launchd`, `systemd`, Task Scheduler
 
 In the WhatsApp chat: `@name message` (use or create a session), `!sessions`, `!forget name`,
 `!agents` (every agent on this host and its state), `!help`. In stream mode also `@name +stream message`,
-`!stop`, `!pending` and `!mode name off` (see below).
+`+stream`, `+chat`, `!stop`, `!pending`, `!mode name off` and `!stream disable` (see below).
 
 ## Stream mode: commands with your approval
 Normal sessions have no tools: the agent can only talk (and read the files you send). A **stream session**
 can also run shell commands, read and edit files, and search, but it must ask you first.
+
+**Turn it on from WhatsApp, no config edit or restart:** send `+stream`. The first time, WhatsClaw asks
+"Enable it and switch @main to stream mode? Reply yes or no." Reply `yes` and you're in. Your choice is saved in
+`~/.whatsclaw/agents/<name>/settings.json` (never in `config.toml`, which WhatsClaw does not touch), so it
+survives restarts. `+chat` goes back to normal chat, and `!stream disable` turns stream mode off for the whole agent.
+
+You can also set it in `config.toml`:
 
 ```toml
 [[agent]]
 name = "dev"
 backend = "claude-cli"          # stream mode needs a backend that can ask for approval (claude-cli today)
 token_file = "~/.whatsclaw/keys/dev.key"
-allow_stream = true             # off by default: nobody gets tools by typing +stream
+# allow_stream = true           # true: on from the start. false: LOCKED, the chat can never turn it on.
+#                               # unset (the default): off, but you can turn it on from the chat with +stream
 approval_timeout = 600          # seconds to wait for your answer; no answer counts as "no"
 allow = ["git status", "git diff", "ls"]   # run without asking (whole words from the start, no shell tricks)
 deny = ["git push"]             # never allowed
 add_dirs = ["~/projects"]       # extra folders the agent may work in (still asks before writing or running)
 ```
 
+**Lock it** if you don't want anyone with access to your chat to be able to enable it: set `allow_stream = false`.
+A `!stream disable` in the chat overrides `allow_stream = true` (until you send `+stream` again).
+
 In WhatsApp:
 
 | You send | What happens |
 |---|---|
-| `@dev +stream fix the failing test` | Starts (or switches) the session in stream mode. Later messages in it need no flag. |
+| `+stream` | Stream mode for the session you used last (asks you to confirm the first time). |
+| `@dev +stream fix the failing test` | Starts (or switches) the session `dev` in stream mode. Later messages in it need no flag. |
+| `+chat` (or `@dev +chat`) | Back to normal chat, no tools, for that session. |
 | `yes` / `y` / `ok` | Allow the open request. |
 | `no` / `n` | Reject it. The agent stops and waits for your next instruction. |
 | `always` | Allow, and allow that exact command again in this session. |
 | `y3` / `n3` / `a3` | The same, naming the request number (a wrong number approves nothing). |
 | `!stop` | Cancel the running task. |
 | `!pending` | Show the request that is waiting. |
-| `!mode dev off` | Back to normal chat (no tools). |
+| `!mode dev off` | Same as `+chat` for the session `dev`. |
+| `!stream disable` | Turn stream mode off for the whole agent (also stops a running task). |
 
 A request looks like this:
 ```
@@ -118,6 +132,9 @@ How it stays safe:
 - **Approving runs the command as your user.** WhatsClaw controls what the agent may try; it cannot sandbox
   an approved command. Read each request. Agent chats are not end-to-end encrypted, so commands and their
   output pass through WhatsApp: don't run anything that prints secrets.
+- **Enabling from chat means anyone who can message your agent can turn tools on.** WhatsApp only lets you
+  chat with your own agent and every action still needs your yes, but if your unlocked phone is taken, enabling
+  takes two messages. Set `allow_stream = false` to prevent that.
 - Only one stream task runs per agent at a time. Progress is sent in batches (WhatsApp allows 12 messages a minute).
 
 Not available yet: Codex and the `command` and API backends can't ask for approval, so `+stream` is refused

@@ -11,6 +11,7 @@ from .config import agent_dir, resolve_token
 from .prompt import build_system
 from .router import Router
 from .sessions import SessionStore
+from .settings import AgentSettings
 from .state import State
 from .stt import Transcriber
 from .whatsapp import AgentClient
@@ -50,14 +51,21 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")
+    # Stream mode: allow_stream = false in config.toml locks it off; true turns it on; unset lets the owner
+    # turn it on from the chat (after a yes). What the chat decides is kept in settings.json and wins over true.
+    settings = AgentSettings(os.path.join(data, "settings.json"))
+    locked = agent.allow_stream is False
+    saved = settings.get("allow_stream")
+    enabled = not locked and (saved if isinstance(saved, bool) else agent.allow_stream is True)
     gate = None
-    if agent.allow_stream:
-        if not getattr(backend, "streaming", False) and warn:
-            warn(f"allow_stream is set but the {backend.name} backend can't ask for approvals; +stream will be refused.")
+    if not locked:
+        if enabled and not getattr(backend, "streaming", False) and warn:
+            warn(f"stream mode is on but the {backend.name} backend can't ask for approvals; +stream will be refused.")
         gate = Gatekeeper(Policy(agent.allow, agent.deny), Broker(timeout=agent.approval_timeout),
                           Audit(os.path.join(data, "audit.log")))
     router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about,
-                    stream_enabled=agent.allow_stream)
+                    stream_enabled=enabled, stream_locked=locked,
+                    on_stream_change=lambda on: settings.set("allow_stream", on))
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, **bot_options)
