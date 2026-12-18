@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 
 from .compat import safe_component
-from .docs import extract_text
+from .docs import MAX_CHARS, extract_full
 
 AUDIO_MIMES = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a",
                "audio/aac": ".aac", "audio/amr": ".amr"}
@@ -49,8 +49,17 @@ def caption_of(msg):
     return (msg.get(msg["type"]) or {}).get("caption", "") if msg["type"] != "text" else msg["text"]["body"]
 
 
+def session_path(a):
+    """The file's path as the agent sees it, relative to its session folder (e.g. inbox/123-cv.pdf)."""
+    return f"{os.path.basename(os.path.dirname(a.path))}/{os.path.basename(a.path)}"
+
+
 def compose_prompt(text, attachments):
-    """User text plus a description of each attachment (documents are inlined as text)."""
+    """User text plus a description of each attachment (documents are inlined as text).
+
+    A document longer than MAX_CHARS is cut in the prompt but its full text is saved next to it, so an
+    agent that can read files still gets all of it. A file nothing could read is described, never dropped.
+    """
     if not attachments:
         return text
     parts = [text or "(The user sent only the attachment(s) below.)", "", "[Attachments]"]
@@ -58,10 +67,24 @@ def compose_prompt(text, attachments):
         if a.kind == "image":
             parts.append(f'{i}. Image "{a.name}" ({a.mime}) is attached.')
             continue
-        body, note = extract_text(a.path)
-        head = f'{i}. Document "{a.name}"' + (f" ({note})" if note else "")
+        body, note = extract_full(a.path, a.name, a.mime)
+        notes = [note] if note else []
+        if len(body) > MAX_CHARS:
+            side = a.path + ".txt"
+            try:
+                with open(side, "w", encoding="utf-8") as f:
+                    f.write(body)
+                notes.append(f"only the first {MAX_CHARS} of {len(body)} characters are shown; the full text "
+                             f"is saved at {session_path(a)}.txt, which you can open with your file-reading tool")
+            except OSError:
+                notes.append(f"truncated to the first {MAX_CHARS} of {len(body)} characters")
+            body = body[:MAX_CHARS]
+        head = f'{i}. Document "{a.name}"' + (f" ({'; '.join(notes)})" if notes and body else "")
         if body:
             parts += [head + ":", "<<<", body, ">>>"]
         else:
-            parts.append(head + ": no text could be extracted.")
+            why = note or "no text could be extracted"
+            parts.append(f'{head}: could not be read as text: {why}. The original file is saved at '
+                         f"{session_path(a)}; if you can open files, look at it there, otherwise tell the user "
+                         "plainly that you could not read it.")
     return "\n".join(parts)

@@ -23,7 +23,17 @@ def numbered_docx_text(path):
 def pdf_text(path):
     from pypdf import PdfReader
 
-    return "\n\n".join((page.extract_text() or "").strip() for page in PdfReader(path).pages).strip()
+    from .readers import ReadError
+
+    reader = PdfReader(path)
+    if reader.is_encrypted:
+        try:
+            ok = reader.decrypt("")
+        except Exception:  # noqa: BLE001
+            ok = 0
+        if not ok:
+            raise ReadError("this PDF is password protected; send an unlocked copy")
+    return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
 
 
 BINARY_CLAIMS = {".docx", ".xlsx", ".pptx", ".pdf", ".odt", ".ods", ".odp", ".epub", ".doc", ".xls", ".ppt"}
@@ -48,6 +58,13 @@ def extract_full(path, name=None, mime=None):
             text, note = numbered_docx_text(path), "paragraphs are numbered [n] so edits can target them"
         elif det.kind == "pdf":
             text = pdf_text(path)
+            if not text:  # no text layer: probably a scan
+                from .ocr import ocr_pdf
+
+                text = ocr_pdf(path)
+                note = "text read by OCR from the first pages; it may contain mistakes" if text else ""
+                if not text:
+                    return "", "no text layer found (probably a scanned PDF)"
         elif det.kind == "xlsx":
             text, note = rd.xlsx_text(path), "cells are shown as rows r<n> with columns A, B, C..."
         elif det.kind == "pptx":
