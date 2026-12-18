@@ -115,7 +115,7 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
                     default_model=ModelDefault(home, agent, defaults, env), send_allowed=send_allowed,
                     send_audit=lambda session, action, outcome: Audit(os.path.join(data, "audit.log")).write(
                         session=session, tool="send", action=action[:2000], outcome=outcome),
-                    protected=[home])
+                    protected=[home], send_roots=agent.send_roots)
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),

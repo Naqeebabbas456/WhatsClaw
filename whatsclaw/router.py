@@ -42,6 +42,7 @@ HELP = whatsapp_help()
 
 SEND_OFF = ("Sending files from this computer is turned off. To turn it on, run this yourself in a terminal on that "
             "computer: whatsclaw allow-send {name}")
+SEND_HINT = "To send from any folder, run this yourself on the computer: whatsclaw allow-send {name}"
 
 
 SEND_NOTE = ('\n\n(WhatsClaw note: sending files that already exist on the user\'s computer is turned ON. To send one, '
@@ -105,7 +106,7 @@ class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
                  on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None,
-                 send_allowed=None, send_audit=None, protected=()):
+                 send_allowed=None, send_audit=None, protected=(), send_roots=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -120,6 +121,7 @@ class Router:
         self.send_allowed = send_allowed or (lambda: False)  # only `whatsclaw allow-send` can make this true
         self.send_audit = send_audit or (lambda session, action, outcome: None)
         self.protected = list(protected)  # folders !send must never read from (WhatsClaw's own)
+        self.send_roots = send_roots  # the folders !send may read from without the switch (None: Desktop, Documents, Downloads)
         self.clock = clock
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
@@ -127,11 +129,16 @@ class Router:
     def _send(self, raw):
         """`!send PATH`: you typed it, so WhatsClaw sends the file itself (no agent), if `whatsclaw allow-send` was run."""
         from .outbound import OutFile, mime_for
-        from .sendfiles import check
+        from .sendfiles import check, expand_roots
 
-        if not self.send_allowed():
-            return Reply(SEND_OFF.format(name=self.agent_name or "NAME"))
-        real, why = check(raw, self.protected)
+        name_ = self.agent_name or "NAME"
+        switch = self.send_allowed()
+        roots = None if switch else expand_roots(self.send_roots)
+        if not switch and not roots:
+            return Reply(SEND_OFF.format(name=name_))
+        if not raw.strip():
+            return Reply(self._send_help(switch, roots))
+        real, why = check(raw, self.protected, roots=roots, hint=SEND_HINT.format(name=name_))
         if why:
             self.send_audit(self.store.last, f"!send {raw[:300]}", f"refused: {why}")
             return Reply(why)
@@ -139,13 +146,23 @@ class Router:
         self.send_audit(self.store.last, f"!send {real}", "sent")
         return Reply(f"Sending {name} ({_size(os.path.getsize(real))}).", [OutFile(real, name, mime_for(name))])
 
+    def _send_help(self, switch, roots):
+        name = self.agent_name or "NAME"
+        if switch:
+            return ("Send a file from this computer: !send /full/path/to/file (any folder), or just ask me in plain "
+                    "words, for example \"send me my CV\". Turn this off with: whatsclaw disallow-send " + name)
+        where = ", ".join(os.path.basename(r) or r for r in roots)
+        return (f"!send /full/path/to/file sends a file from these folders: {where}. To send from any folder, and to "
+                f"just ask me in plain words, run this yourself on the computer: whatsclaw allow-send {name}")
+
     def _agent_send(self, session, raw):
         """An agent's <send file="/abs/path"/> outside the outbox: only if the owner ran `whatsclaw allow-send`."""
         from .sendfiles import check
 
         if not self.send_allowed():
-            return None, ("sending files from elsewhere on the computer is turned off; "
-                          f"the owner can turn it on with: whatsclaw allow-send {self.agent_name or 'NAME'}")
+            return None, ("sending files from the computer by asking in words is turned off. You can still type "
+                          "!send /full/path/to/file for files in the allowed folders; to turn on asking in words and "
+                          f"any folder, run on the computer: whatsclaw allow-send {self.agent_name or 'NAME'}")
         real, why = check(raw, self.protected)
         self.send_audit(session, f"<send> {real or raw[:300]}", "sent (asked for by the agent)" if real else f"refused: {why}")
         return real, why

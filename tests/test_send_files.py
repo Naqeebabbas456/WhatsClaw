@@ -97,8 +97,8 @@ class RouterSendTests(Tmp):
         opts.update(kw)
         return Router(SessionStore(os.path.join(self.d, "s.json")), FakeBackend(), os.path.join(self.d, "ws"), **opts)
 
-    def test_off_by_default_and_says_how_to_turn_it_on(self):
-        r = self.router(allowed=False)
+    def test_with_no_allowed_folders_and_no_switch_it_says_how_to_turn_it_on(self):
+        r = self.router(allowed=False, send_roots=[])
         reply = r.handle("!send /etc/hosts")
         self.assertEqual(reply.files, [])
         self.assertIn("whatsclaw allow-send dev", reply.text)
@@ -121,7 +121,7 @@ class RouterSendTests(Tmp):
 
     def test_no_path_a_missing_file_and_a_secret_get_a_clear_answer(self):
         r = self.router()
-        self.assertIn("Tell me which file", r.handle("!send").text)
+        self.assertIn("!send /full/path/to/file", r.handle("!send").text)
         self.assertIn("can't find", r.handle("!send /nope/none.pdf").text)
         secret = self.make(".ssh/id_rsa")
         reply = r.handle(f"!send {secret}")
@@ -222,6 +222,70 @@ class AgentSendTests(Tmp):
         self.assertEqual(reply.files, [])
         self.assertIn("could not send nope.pdf", reply.text)
         self.assertIn("can't find", reply.text)
+
+
+class StateTableTests(Tmp):
+    """The three states: no switch (allowed folders only), and the switch on (anywhere, and the agent can send)."""
+
+    def router(self, allowed, roots, reply="ok"):
+        self.audit = []
+        self.backend = ReplyBackend(reply)
+        return Router(SessionStore(os.path.join(self.d, "s.json")), self.backend, os.path.join(self.d, "ws"),
+                      agent_name="dev", send_allowed=lambda: allowed, send_roots=roots,
+                      send_audit=lambda s, a, o: self.audit.append((s, a, o)), protected=[os.path.join(self.d, ".wc")])
+
+    def setUp(self):
+        super().setUp()
+        self.desk = os.path.join(self.d, "Desktop")
+        self.cv = self.make("Desktop/bd cv/CV (updated email).pdf", b"%PDF-1.4")
+        self.other = self.make("Projects/plan.pdf", b"%PDF-1.4")
+
+    def test_no_switch_manual_send_works_inside_an_allowed_folder(self):
+        reply = self.router(False, [self.desk]).handle(f"!send {self.cv}")
+        self.assertEqual([f.name for f in reply.files], ["CV (updated email).pdf"])
+        self.assertEqual(self.audit[0][2], "sent")
+
+    def test_no_switch_manual_send_outside_the_folders_says_how_to_allow_it(self):
+        reply = self.router(False, [self.desk]).handle(f"!send {self.other}")
+        self.assertEqual(reply.files, [])
+        self.assertIn("isn't in an allowed folder (Desktop)", reply.text)
+        self.assertIn("whatsclaw allow-send dev", reply.text)
+
+    def test_no_switch_the_agent_cannot_send_a_computer_file_and_the_reply_explains_both_ways(self):
+        reply = self.router(False, [self.desk], f'<send file="{self.cv}"/>').handle("send me my cv")
+        self.assertEqual(reply.files, [])
+        self.assertIn("!send /full/path/to/file", reply.text)
+        self.assertIn("whatsclaw allow-send dev", reply.text)
+        self.assertEqual(self.audit, [])
+
+    def test_switch_on_manual_send_works_from_anywhere(self):
+        reply = self.router(True, [self.desk]).handle(f"!send {self.other}")
+        self.assertEqual([f.name for f in reply.files], ["plan.pdf"])
+
+    def test_switch_on_the_agent_sends_from_anywhere_too(self):
+        reply = self.router(True, [self.desk], f'<send file="{self.other}"/>').handle("send the plan")
+        self.assertEqual([f.name for f in reply.files], ["plan.pdf"])
+
+    def test_the_never_sent_list_holds_in_every_state(self):
+        secret = self.make("Desktop/.ssh/id_rsa", b"KEY")
+        for allowed in (False, True):
+            reply = self.router(allowed, [self.desk]).handle(f"!send {secret}")
+            self.assertEqual(reply.files, [], allowed)
+            self.assertIn("won't send", reply.text)
+
+    def test_the_bare_command_explains_the_current_state(self):
+        off = self.router(False, [self.desk]).handle("!send").text
+        self.assertIn("Desktop", off)
+        self.assertIn("whatsclaw allow-send dev", off)
+        on = self.router(True, [self.desk]).handle("!send").text
+        self.assertIn("any folder", on)
+        self.assertIn("plain words", on)
+        self.assertIn("disallow-send dev", on)
+
+    def test_a_missing_default_folder_set_means_off(self):
+        reply = self.router(False, [os.path.join(self.d, "no-such-folder")]).handle(f"!send {self.cv}")
+        self.assertIn("allow-send dev", reply.text)
+        self.assertEqual(reply.files, [])
 
 
 class BotSendTests(Tmp):
