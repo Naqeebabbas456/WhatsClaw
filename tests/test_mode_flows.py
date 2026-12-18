@@ -107,7 +107,7 @@ class DangerLockTests(Flow):
         self.danger_ok[0] = True
         self.make_bot()
         self.say("@w +danger fix it")
-        self.assertTrue(wait_for(lambda: self.has("[@w ⚠ DANGER]\nran it without asking")))
+        self.assertTrue(wait_for(lambda: self.has("[@w ⚠ DANGER]\n\nran it without asking")))
         self.assertFalse(self.has("wants to:"))
         kw = self.backend.last_kw
         self.assertEqual(kw["mode"], "danger")
@@ -161,14 +161,14 @@ class AutoTests(Flow):
     def test_tool_lines_stay_out_of_the_chat_unless_asked_for(self):
         self.make_bot(auto_enabled=True)  # the default: the user only sees the answer
         self.say("@w +auto run the tests")
-        self.assertTrue(wait_for(lambda: self.has("[@w · auto]\nran it without asking")))
+        self.assertTrue(wait_for(lambda: self.has("[@w · auto]\n\nran it without asking")))
         self.assertFalse(self.has("\U0001F527"))
         self.assertEqual(self.audit()[-1]["action"], "npm test")  # still written to audit.log
 
     def test_auto_is_listed_and_logged(self):
         self.make_bot(auto_enabled=True, show_tools=True)
         self.say("@w +auto run the tests")
-        self.assertTrue(wait_for(lambda: self.has("[@w · auto]\nran it without asking")))
+        self.assertTrue(wait_for(lambda: self.has("[@w · auto]\n\nran it without asking")))
         self.assertTrue(self.has("\U0001F527 npm test"))  # every command is shown, with the answer after it
         self.assertEqual(self.audit()[-1]["outcome"], "ran (auto mode)")
         self.assertEqual(self.audit()[-1]["action"], "npm test")
@@ -178,7 +178,7 @@ class EditsTests(Flow):
     def test_edits_is_visible_and_needs_only_the_stream_unlock(self):
         self.make_bot()
         self.say("@w +edits fix it")
-        self.assertTrue(wait_for(lambda: self.has("[@w · edits]\nran it without asking")))
+        self.assertTrue(wait_for(lambda: self.has("[@w · edits]\n\nran it without asking")))
         self.assertEqual(self.audit()[-1]["outcome"], "ran (edits mode)")
 
 
@@ -198,7 +198,7 @@ class PlanTests(Flow):
         self.assertEqual(self.backend.last_kw["mode"], "default")
         self.assertEqual(self.bot.router.store.mode("w"), "default")
         self.say("yes")  # approve the command
-        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\n\nran it")))
 
     def test_plan_from_chat_returns_to_approval_mode(self):
         self.make_bot()
@@ -297,7 +297,7 @@ class TimeLimitTests(Flow):
         time.sleep(0.5)  # longer than turn_timeout: waiting for your answer must not count
         self.assertIsNotNone(self.bot.active)
         self.say("yes")
-        self.assertTrue(wait_for(lambda: self.has("[@w]\nran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@w]\n\nran it")))
 
 
 if __name__ == "__main__":

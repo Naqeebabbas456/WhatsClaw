@@ -474,7 +474,7 @@ class Router:
             return Reply("Stream sessions run in the background; please send that again.")
         model, chosen, stale = self.model_for(name)  # once per turn: it may drop a model that is no longer allowed
         reply = self._ask(name, body, attachments, io if mode != CHAT else None, mode, model)
-        reply.text = f"{tag(name, mode, model if chosen else None)}\n" + reply.text + notice + stale
+        reply.text = f"{tag(name, mode, model if chosen else None)}\n\n" + reply.text + notice + stale
         if mode == PLAN:
             back = self.store.return_mode(name)
             self._plan = (name, self.clock() + PLAN_SECONDS)

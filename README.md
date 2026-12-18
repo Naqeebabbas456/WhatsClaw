@@ -349,7 +349,7 @@ kind, so they can change under you; a full name stays fixed.)
 | `!models` | The models you can pick and the current default. |
 
 Every reply starts with a tag line, like `[@work · auto]` (or `[@work · auto · opus]` once the session picked its own
-model), and the answer follows on the next line. The model is kept with the
+model), then a blank line, then the answer. The model is kept with the
 session across restarts and works in every mode. Switching mid-conversation keeps the conversation (tested with
 haiku, sonnet and opus in one session). Bigger models use your Claude plan faster, and `xhigh` / `max` effort costs more.
 

@@ -62,7 +62,7 @@ class RouterEnableTests(unittest.TestCase):
         r = self.router()
         r.handle("+stream")
         reply = r.handle("hello there")  # handled as ordinary chat, and the question is gone
-        self.assertEqual(reply.text, "[@main]\nplain:hello there")
+        self.assertEqual(reply.text, "[@main]\n\nplain:hello there")
         self.assertIn("plain:yes", r.handle("yes").text)
         self.assertFalse(r.stream_enabled)
 
@@ -109,7 +109,7 @@ class RouterEnableTests(unittest.TestCase):
         r = self.router(enabled=True)
         r.handle("@w +stream")
         reply = r.handle("@w +chat what is 2+2")
-        self.assertEqual(reply.text, "[@w]\nplain:what is 2+2")
+        self.assertEqual(reply.text, "[@w]\n\nplain:what is 2+2")
         self.assertFalse(r.store.is_stream("w"))
         self.assertFalse(r.wants_stream("@w +chat hi"))  # never a stream turn
         self.assertTrue(r.wants_stream("@w +default hi"))  # +default is approval mode now, not chat
@@ -219,7 +219,7 @@ class EndToEndChatTests(unittest.TestCase):
         self.say("go")  # now a real stream turn that asks for approval
         self.assertTrue(wait_for(lambda: self.has("wants to:\n```npm test```")))
         self.say("yes")  # this yes answers the approval, not the enable question
-        self.assertTrue(wait_for(lambda: self.has("[@main]\nran it")))
+        self.assertTrue(wait_for(lambda: self.has("[@main]\n\nran it")))
         self.say("+chat")
         self.assertTrue(self.has("back to normal chat"))
         self.say("hello")

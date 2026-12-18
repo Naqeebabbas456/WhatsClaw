@@ -129,7 +129,7 @@ class RouterModelTests(unittest.TestCase):
 
     def test_the_default_is_sent_when_nothing_was_chosen(self):
         r = self.router()
-        self.assertEqual(r.handle("hello").text, "[@main]\nplain:hello")
+        self.assertEqual(r.handle("hello").text, "[@main]\n\nplain:hello")
         self.assertEqual(self.backend.last_kw, {"model": "sonnet", "effort": None})
 
     def test_choosing_a_model_for_a_session(self):
@@ -138,17 +138,17 @@ class RouterModelTests(unittest.TestCase):
                          "@w: model opus (chosen for this session); effort the default.")
         self.assertEqual(r.store.last, "w")
         reply = r.handle("@w what is 2+2")
-        self.assertEqual(reply.text, "[@w · opus]\nplain:what is 2+2")  # the tag shows a chosen model
+        self.assertEqual(reply.text, "[@w · opus]\n\nplain:what is 2+2")  # the tag shows a chosen model
         self.assertEqual(self.backend.last_kw["model"], "opus")
-        self.assertEqual(r.handle("@other hi").text, "[@other]\nplain:hi")  # other sessions keep the default
+        self.assertEqual(r.handle("@other hi").text, "[@other]\n\nplain:hi")  # other sessions keep the default
         self.assertEqual(self.backend.last_kw["model"], "sonnet")
 
     def test_model_and_message_in_one_go_and_back_to_default(self):
         r = self.router()
-        self.assertEqual(r.handle("@w +model haiku fix the typo").text, "[@w · haiku]\nplain:fix the typo")
+        self.assertEqual(r.handle("@w +model haiku fix the typo").text, "[@w · haiku]\n\nplain:fix the typo")
         self.assertEqual(self.backend.last_kw["model"], "haiku")
         r.handle("@w +model default")
-        self.assertEqual(r.handle("@w again").text, "[@w]\nplain:again")
+        self.assertEqual(r.handle("@w again").text, "[@w]\n\nplain:again")
         self.assertEqual(self.backend.last_kw["model"], "sonnet")
 
     def test_the_default_can_change_while_running(self):
@@ -190,7 +190,7 @@ class RouterModelTests(unittest.TestCase):
         reply = r.handle("@w hello")
         self.assertEqual(self.backend.last_kw["model"], "sonnet")
         self.assertIn("is no longer allowed", reply.text)
-        self.assertTrue(reply.text.startswith("[@w]\nplain:hello"))
+        self.assertTrue(reply.text.startswith("[@w]\n\nplain:hello"))
         self.assertIsNone(r.store.model("w"))
         self.assertNotIn("no longer allowed", r.handle("@w hello").text)
 
@@ -271,7 +271,7 @@ class RouterModelTests(unittest.TestCase):
     def test_mode_model_and_effort_together(self):
         self.make_bot()
         self.say("@w +auto +model opus +effort low fix it")
-        self.assertTrue(wait_for(lambda: self.has("[@w · auto · opus]\nran it without asking")))
+        self.assertTrue(wait_for(lambda: self.has("[@w · auto · opus]\n\nran it without asking")))
         kw = self.backend.last_kw
         self.assertEqual((kw["mode"], kw["model"], kw["effort"]), ("auto", "opus", "low"))
 
