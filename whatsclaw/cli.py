@@ -5,11 +5,11 @@ import sys
 
 from . import __version__, manage
 from .backends import available
-from .commands import backends_help, chat_help
+from .commands import backends_help, chat_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
 from .supervisor import Supervisor
 
-TOPICS = ("chat", "agents")
+TOPICS = ("chat", "agents", "modes")
 
 
 def cmd_run(args, home):
@@ -42,12 +42,19 @@ def agents_section():
             "\n\nExamples:\n  whatsclaw add\n  whatsclaw add --name coder --backend codex-cli --account work")
 
 
+def modes_section():
+    return ("Permission modes (send in WhatsApp, for example '@dev +plan fix the bug'):\n" + modes_help() +
+            "\n\nDangerous mode can't be turned on from WhatsApp. Run this yourself in a terminal, then send +danger:\n"
+            "  whatsclaw allow-dangerous NAME        (undo: whatsclaw disallow-dangerous NAME)")
+
+
 def epilog(home):
     return "\n\n".join([
         "Getting started:\n  1. whatsclaw add      add an agent (you need its WhatsApp API key)\n"
         "  2. whatsclaw doctor   check that everything is ready\n"
         "  3. whatsclaw run      start it, then message your agent in WhatsApp",
         agents_section(),
+        modes_section(),
         chat_section(),
         _config_hint(home),
     ])
@@ -58,6 +65,8 @@ def cmd_help(args, home):
         print(chat_section())
     elif args.topic == "agents":
         print(agents_section())
+    elif args.topic == "modes":
+        print(modes_section())
     else:
         build_parser(home).print_help()
     return 0
@@ -111,8 +120,22 @@ def build_parser(home=None):
     doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
     doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
 
-    hlp = sub.add_parser("help", help="show this help, or just the WhatsApp commands (chat) or agent types (agents)")
-    hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types")
+    dang = sub.add_parser("allow-dangerous", formatter_class=raw,
+                          help="allow dangerous mode for an agent (you must run this yourself, in a terminal)",
+                          description="Unlock +danger (no permission checks) for one agent. Only a person at a terminal\n"
+                                      "can do this: it refuses to run inside an agent or without a terminal, shows a\n"
+                                      "warning and asks you to type a code. The chat can't unlock it, and agents are\n"
+                                      "blocked from running this command.",
+                          epilog="Undo it with: whatsclaw disallow-dangerous NAME")
+    dang.add_argument("name", nargs="?", metavar="NAME", help="the agent (optional when you have only one)")
+    dang.set_defaults(func=lambda args, home: manage.cmd_allow_dangerous(args, home))
+
+    undang = sub.add_parser("disallow-dangerous", help="lock dangerous mode again for an agent")
+    undang.add_argument("name", nargs="?", metavar="NAME", help="the agent (optional when you have only one)")
+    undang.set_defaults(func=lambda args, home: manage.cmd_disallow_dangerous(args, home))
+
+    hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents or modes")
+    hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes")
     hlp.set_defaults(func=cmd_help)
     return parser
 

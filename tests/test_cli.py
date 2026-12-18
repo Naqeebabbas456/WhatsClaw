@@ -53,7 +53,8 @@ class HelpTests(unittest.TestCase):
         _, out, _ = run_cli(["--help"], self.home)
         for _, syntax, _ in CHAT:
             self.assertIn(syntax, out)
-        for answer in ("yes / y / ok", "no / n", "always", "!stop", "+stream", "+chat"):
+        for answer in ("yes / y / ok", "no / n", "always", "!stop", "+stream", "+chat", "+plan", "+auto", "+danger",
+                       "allow-dangerous", "!mode"):
             self.assertIn(answer, out)
 
     def test_help_works_with_no_config_and_shows_where_settings_live(self):
@@ -137,7 +138,7 @@ class ChatHelpTests(unittest.TestCase):
 
     def test_every_documented_bang_command_is_really_handled(self):
         samples = {"!sessions": "!sessions", "!forget name": "!forget x", "!agents": "!agents", "!help": "!help",
-                   "!mode name off": "!mode x off", "!stream disable": "!stream disable"}
+                   "!mode": "!mode", "!mode name auto": "!mode x auto", "!stream disable": "!stream disable"}
         listed = {syntax for _, syntax, _ in CHAT if syntax.startswith("!")}
         handled_by_the_bot = {"!pending", "!stop"}  # answered before the router (see test_stream_bot)
         self.assertEqual(listed - handled_by_the_bot, set(samples))

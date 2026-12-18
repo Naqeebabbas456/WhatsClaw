@@ -12,25 +12,22 @@ CHAT = [
     ("Sessions", "!sessions", "list your sessions and the current one"),
     ("Sessions", "!forget name", "stop resuming a session (its history stays on disk)"),
     ("Files and voice", "photo / file / voice note", "send it with a caption saying what to do (or send it first, then say)"),
-    ("Stream mode: the agent can use tools, you approve each action", "+stream",
-     "turn it on for the session you used last (asks you to confirm the first time)"),
-    ("Stream mode: the agent can use tools, you approve each action", "@name +stream message",
-     "start or switch the session called name in stream mode"),
-    ("Stream mode: the agent can use tools, you approve each action", "yes / y / ok",
-     "allow the action the agent is asking about"),
-    ("Stream mode: the agent can use tools, you approve each action", "no / n",
-     "reject it; the agent stops and waits for your next instruction"),
-    ("Stream mode: the agent can use tools, you approve each action", "always",
-     "allow it, and that exact command again in this session"),
-    ("Stream mode: the agent can use tools, you approve each action", "y3 / n3 / a3",
-     "the same three answers, naming request number 3"),
-    ("Stream mode: the agent can use tools, you approve each action", "!pending", "show the request waiting for your answer"),
-    ("Stream mode: the agent can use tools, you approve each action", "!stop", "cancel the running task"),
-    ("Stream mode: the agent can use tools, you approve each action", "+chat",
-     "back to normal chat (no tools); also @name +chat message"),
-    ("Stream mode: the agent can use tools, you approve each action", "!mode name off", "same as +chat for the session called name"),
-    ("Stream mode: the agent can use tools, you approve each action", "!stream disable",
-     "turn stream mode off for the whole agent"),
+    ("Modes: what the agent may do", "+chat", "no tools, plain chat (every new session starts here)"),
+    ("Modes: what the agent may do", "+default / +ask / +stream", "approval mode: every risky action asks you first"),
+    ("Modes: what the agent may do", "+plan", "only explore and write a plan; reply yes to carry it out"),
+    ("Modes: what the agent may do", "+edits", "file edits go through, commands still ask"),
+    ("Modes: what the agent may do", "+auto", "Claude decides what is safe; nothing asks you (asks you to confirm once)"),
+    ("Modes: what the agent may do", "+danger", "no permission checks; locked until you run whatsclaw allow-dangerous"),
+    ("Modes: what the agent may do", "@name +mode message", "start or switch the session called name in that mode"),
+    ("Modes: what the agent may do", "!mode", "show this session's mode"),
+    ("Modes: what the agent may do", "!mode name auto", "set a session's mode (chat, default, plan, edits, auto, danger)"),
+    ("Modes: what the agent may do", "!stream disable", "turn every tool mode off for the whole agent"),
+    ("Approvals: answer when the agent asks", "yes / y / ok", "allow the action the agent is asking about"),
+    ("Approvals: answer when the agent asks", "no / n", "reject it; the agent stops and waits for your next instruction"),
+    ("Approvals: answer when the agent asks", "always", "allow it, and that exact command again in this session"),
+    ("Approvals: answer when the agent asks", "y3 / n3 / a3", "the same three answers, naming request number 3"),
+    ("Approvals: answer when the agent asks", "!pending", "show the request waiting for your answer"),
+    ("Approvals: answer when the agent asks", "!stop", "cancel the running task"),
     ("Info", "!agents", "list the agents running on this computer"),
     ("Info", "!help", "show this list"),
 ]
@@ -60,11 +57,21 @@ def chat_help(indent="  ", column=30):
     return "\n".join(lines).rstrip()
 
 
+def modes_help(indent="  ", column=12):
+    """The permission modes, from modes.py, for the terminal."""
+    from .modes import MODES
+    lines = []
+    for mode in MODES.values():
+        needs = {"danger": "  [locked: whatsclaw allow-dangerous]", "auto": "  [asks you to confirm once]"}.get(mode.tier, "")
+        lines.append(f"{indent}+{mode.aliases[0]:<{column}}{mode.summary}{needs}")
+    return "\n".join(lines)
+
+
 def whatsapp_help():
     """The same commands as a compact message for the WhatsApp chat."""
     lines = []
     for group, items in _groups().items():
-        lines.append(group.split(":")[0].upper() + (" (tools, you approve each action)" if ":" in group else ""))
+        lines.append(group.split(":")[0].upper())
         lines += [f"{syntax} - {text}" for syntax, text in items]
         lines.append("")
     return "\n".join(lines).rstrip()
