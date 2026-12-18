@@ -268,6 +268,10 @@ def materialize(text, outdir, attachments=(), external=None):
             path, why = external(raw)
         else:
             path, why = resolve_outbox_file(raw, outdir)
+            if path is None and external is not None and "/" not in raw and "\\" not in raw:
+                # not in the outbox, and only a name: look it up on the computer (in the allowed folders)
+                path, why = external(raw)
+                from_computer = path is not None
         label = os.path.basename(m.group(1).replace("\\", "/")) or "file"
         if path is None:
             notes.append(f"I could not send {label}: {why}.")

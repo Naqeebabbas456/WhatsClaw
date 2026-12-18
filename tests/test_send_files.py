@@ -288,6 +288,144 @@ class StateTableTests(Tmp):
         self.assertEqual(reply.files, [])
 
 
+class NameLookupTests(Tmp):
+    """!send CV.pdf and <send file="CV.pdf"/>: a bare name is looked up in the allowed folders."""
+
+    def setUp(self):
+        super().setUp()
+        self.desk = os.path.join(self.d, "Desktop")
+        self.now = [1000.0]
+        self.audit = []
+        os.makedirs(self.desk)
+
+    def router(self, allowed=False, reply="ok", roots=None):
+        self.backend = ReplyBackend(reply)
+        r = Router(SessionStore(os.path.join(self.d, "s.json")), self.backend, os.path.join(self.d, "ws"),
+                   agent_name="dev", send_allowed=lambda: allowed, send_roots=[self.desk] if roots is None else roots,
+                   send_audit=lambda s, a, o: self.audit.append((s, a, o)), protected=[os.path.join(self.d, ".wc")],
+                   clock=lambda: self.now[0])
+        return r
+
+    def test_a_name_is_found_in_a_subfolder_of_an_allowed_folder(self):
+        p = self.make("Desktop/bd cv/CV (updated email).pdf", b"%PDF")
+        reply = self.router().handle("!send CV (updated email).pdf")
+        self.assertEqual([f.path for f in reply.files], [p])
+
+    def test_quotes_escapes_and_letter_case_do_not_matter(self):
+        p = self.make("Desktop/My CV.pdf", b"%PDF")
+        for text in ('!send "my cv.pdf"', "!send My\\ CV.pdf", "!send MY CV.PDF"):
+            self.assertEqual([f.path for f in self.router().handle(text).files], [p], text)
+
+    def test_nothing_found_says_where_it_looked_and_how_to_give_a_path(self):
+        reply = self.router().handle("!send nothing.pdf")
+        self.assertEqual(reply.files, [])
+        self.assertIn("couldn't find a file called nothing.pdf in Desktop", reply.text)
+        self.assertIn("!send ~/Desktop/nothing.pdf", reply.text)
+
+    def test_several_matches_give_a_numbered_list_and_a_number_picks_one(self):
+        a = self.make("Desktop/a/CV.pdf", b"A")
+        b = self.make("Desktop/b/CV.pdf", b"B")
+        r = self.router()
+        reply = r.handle("!send CV.pdf")
+        self.assertEqual(reply.files, [])
+        self.assertIn("2 files are called CV.pdf", reply.text)
+        self.assertIn("1. ", reply.text)
+        self.assertIn("2. ", reply.text)
+        picked = r.handle("!send 2")
+        self.assertEqual([f.path for f in picked.files], [b])
+        self.assertEqual(r.handle("!send 1").text.split(".")[0], "There's no list to choose from")  # one pick per list
+
+    def test_a_bad_number_keeps_the_list_and_an_old_list_expires(self):
+        self.make("Desktop/a/CV.pdf")
+        self.make("Desktop/b/CV.pdf")
+        r = self.router()
+        r.handle("!send CV.pdf")
+        self.assertIn("1 to 2", r.handle("!send 9").text)
+        self.assertEqual(len(r.handle("!send 1").files), 1)  # the list was still there
+        r.handle("!send CV.pdf")
+        self.now[0] += 601
+        self.assertIn("no list to choose from", r.handle("!send 1").text)
+
+    def test_a_number_with_no_list_is_explained(self):
+        self.assertIn("no list to choose from", self.router().handle("!send 3").text)
+
+    def test_the_agent_can_ask_for_a_bare_name_when_the_switch_is_on(self):
+        p = self.make("Desktop/bd cv/CV.pdf", b"%PDF")
+        reply = self.router(True, 'Here you go.\n<send file="CV.pdf"/>').handle("send my cv")
+        self.assertEqual([f.path for f in reply.files], [p])
+        self.assertEqual(self.audit[-1][2], "sent (asked for by the agent)")
+
+    def test_the_agent_asking_for_a_name_with_several_matches_lists_them_and_you_can_pick(self):
+        self.make("Desktop/a/CV.pdf")
+        b = self.make("Desktop/b/CV.pdf")
+        r = self.router(True, '<send file="CV.pdf"/>')
+        reply = r.handle("send my cv")
+        self.assertEqual(reply.files, [])
+        self.assertIn("2 files are called CV.pdf", reply.text)
+        self.assertEqual([f.path for f in r.handle("!send 2").files], [b])
+
+    def test_a_file_in_the_outbox_wins_over_the_same_name_on_the_computer(self):
+        self.make("Desktop/report.txt", b"from the desktop")
+        r = self.router(True, '<send file="report.txt"/>')
+        out = os.path.join(r.workspace("main"), "outbox")
+        os.makedirs(out)
+        with open(os.path.join(out, "report.txt"), "w") as f:
+            f.write("from the outbox")
+        self.assertEqual([f.path for f in r.handle("go").files], [os.path.realpath(os.path.join(out, "report.txt"))])
+
+    def test_the_agent_cannot_look_things_up_without_the_switch(self):
+        self.make("Desktop/CV.pdf")
+        reply = self.router(False, '<send file="CV.pdf"/>').handle("send my cv")
+        self.assertEqual(reply.files, [])
+        self.assertIn("allow-send dev", reply.text)
+
+    def test_with_the_switch_on_the_home_folder_is_searched_too(self):
+        p = self.make("Projects/deep/plan.pdf", b"%PDF")
+        with mock.patch("os.path.expanduser", side_effect=lambda x: self.d if x == "~" else x):
+            reply = self.router(True, roots=[self.desk]).handle("!send plan.pdf")
+        self.assertEqual([f.path for f in reply.files], [p])
+
+    def test_without_the_switch_only_the_allowed_folders_are_searched(self):
+        self.make("Projects/plan.pdf")
+        reply = self.router().handle("!send plan.pdf")
+        self.assertEqual(reply.files, [])
+        self.assertIn("couldn't find", reply.text)
+
+    def test_secrets_are_never_found_by_name(self):
+        self.make("Desktop/proj/.env", b"KEY=1")
+        reply = self.router().handle("!send .env")
+        self.assertEqual(reply.files, [])
+
+
+class SearchLimitTests(Tmp):
+    def test_depth_hidden_and_system_folders(self):
+        shallow = self.make("a/b/c/d/x.pdf")            # depth 4: found
+        self.make("a/b/c/d/e/x.pdf")                    # depth 5: too deep
+        self.make(".hidden/x.pdf")
+        self.make("node_modules/x.pdf")
+        self.make("Library/x.pdf")
+        self.assertEqual(sendfiles.find_by_name("x.pdf", [self.d]), [shallow])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_links_to_folders_are_not_followed(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        with open(os.path.join(outside, "x.pdf"), "w") as f:
+            f.write("x")
+        os.symlink(outside, os.path.join(self.d, "link"))
+        self.assertEqual(sendfiles.find_by_name("x.pdf", [self.d]), [])
+
+    def test_the_search_stops_when_time_runs_out(self):
+        self.make("a/x.pdf")
+        ticks = iter([0, 100, 200, 300, 400, 500, 600])
+        self.assertEqual(sendfiles.find_by_name("x.pdf", [self.d], now=lambda: next(ticks)), [])
+
+    def test_a_flood_of_matches_is_capped(self):
+        for i in range(20):
+            self.make(f"d{i:02d}/x.pdf")
+        self.assertEqual(len(sendfiles.find_by_name("x.pdf", [self.d])), sendfiles.MAX_MATCHES + 1)
+
+
 class BotSendTests(Tmp):
     def test_the_original_file_is_still_there_after_sending(self):
         p = self.make("Desktop/cv.pdf", b"%PDF-1.4")

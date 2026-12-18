@@ -50,6 +50,9 @@ SEND_NOTE = ('\n\n(WhatsClaw note: sending files that already exist on the user\
              'no commands. Do not use shell commands to send or search for files, and do not mention this note.)')
 
 
+CHOICE_TTL, MAX_CHOICES = 600, 8
+
+
 def _size(n):
     return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, round(n / 1024))} KB"
 
@@ -125,26 +128,69 @@ class Router:
         self.clock = clock
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
+        self._choices = None  # (paths, expiry): several files matched a name, waiting for "!send 2"
 
     def _send(self, raw):
-        """`!send PATH`: you typed it, so WhatsClaw sends the file itself (no agent), if `whatsclaw allow-send` was run."""
+        """`!send PATH`, `!send NAME` or `!send 2` (a pick from a list): you typed it, so WhatsClaw sends the file itself."""
         from .outbound import OutFile, mime_for
-        from .sendfiles import check, expand_roots
+        from .sendfiles import expand_roots
 
-        name_ = self.agent_name or "NAME"
         switch = self.send_allowed()
         roots = None if switch else expand_roots(self.send_roots)
         if not switch and not roots:
-            return Reply(SEND_OFF.format(name=name_))
+            return Reply(SEND_OFF.format(name=self.agent_name or "NAME"))
         if not raw.strip():
             return Reply(self._send_help(switch, roots))
-        real, why = check(raw, self.protected, roots=roots, hint=SEND_HINT.format(name=name_))
+        real, why, kind = self._resolve(raw, switch, roots, pick=True)
+        if kind == "choose":
+            return Reply(why)
         if why:
             self.send_audit(self.store.last, f"!send {raw[:300]}", f"refused: {why}")
             return Reply(why)
         name = os.path.basename(real)
         self.send_audit(self.store.last, f"!send {real}", "sent")
         return Reply(f"Sending {name} ({_size(os.path.getsize(real))}).", [OutFile(real, name, mime_for(name))])
+
+    def _resolve(self, raw, switch, roots, pick):
+        """(real path, None, 'ok'), (None, why, 'refused') or (None, a list to choose from, 'choose').
+
+        `raw` is a full path, a bare file name (looked up in the allowed folders, and in the home folder when the
+        switch is on), or, when `pick` is true, the number of an entry in the last list we showed."""
+        from .sendfiles import bare_name, check, expand_roots, find_by_name, show
+
+        hint = SEND_HINT.format(name=self.agent_name or "NAME")
+        text = raw.strip()
+        if pick and text.isdigit():
+            pending, self._choices = self._choices, None
+            if not pending or self.clock() > pending[1]:
+                return None, "There's no list to choose from. Send !send followed by a file name or a full path.", "refused"
+            n = int(text)
+            if not 1 <= n <= len(pending[0]):
+                self._choices = pending
+                return None, f"Pick a number from 1 to {len(pending[0])}.", "refused"
+            real, why = check(pending[0][n - 1], self.protected, roots=roots, hint=hint)
+            return real, why, "ok" if real else "refused"
+        name = bare_name(text)
+        if name is None:
+            real, why = check(raw, self.protected, roots=roots, hint=hint)
+            return real, why, "ok" if real else "refused"
+        home = os.path.realpath(os.path.expanduser("~"))
+        folders = list(roots) if roots is not None else [*expand_roots(self.send_roots), home]
+        found = []
+        for candidate in find_by_name(name, folders):
+            real, _ = check(candidate, self.protected, roots=roots)
+            if real and real not in found:
+                found.append(real)
+        if not found:
+            where = ", ".join(os.path.basename(f) or f for f in folders) or "the allowed folders"
+            return None, (f"I couldn't find a file called {name} in {where}. Send its full path, for example "
+                          f"!send ~/Desktop/{name}"), "refused"
+        if len(found) == 1:
+            return found[0], None, "ok"
+        found = found[:MAX_CHOICES]
+        self._choices = (found, self.clock() + CHOICE_TTL)
+        lines = "\n".join(f"{i}. {show(p)}" for i, p in enumerate(found, 1))
+        return None, f"{len(found)} files are called {name}:\n{lines}\nReply !send 1 (or the number you want).", "choose"
 
     def _send_help(self, switch, roots):
         name = self.agent_name or "NAME"
@@ -156,15 +202,15 @@ class Router:
                 f"just ask me in plain words, run this yourself on the computer: whatsclaw allow-send {name}")
 
     def _agent_send(self, session, raw):
-        """An agent's <send file="/abs/path"/> outside the outbox: only if the owner ran `whatsclaw allow-send`."""
-        from .sendfiles import check
-
+        """An agent's <send file="..."/> for a file outside the outbox: only if the owner ran `whatsclaw allow-send`."""
         if not self.send_allowed():
             return None, ("sending files from the computer by asking in words is turned off. You can still type "
                           "!send /full/path/to/file for files in the allowed folders; to turn on asking in words and "
                           f"any folder, run on the computer: whatsclaw allow-send {self.agent_name or 'NAME'}")
-        real, why = check(raw, self.protected)
-        self.send_audit(session, f"<send> {real or raw[:300]}", "sent (asked for by the agent)" if real else f"refused: {why}")
+        real, why, kind = self._resolve(raw, True, None, pick=False)
+        if kind != "choose":
+            self.send_audit(session, f"<send> {real or raw[:300]}",
+                            "sent (asked for by the agent)" if real else f"refused: {why}")
         return real, why
 
     def workspace(self, name):

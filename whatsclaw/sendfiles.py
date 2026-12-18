@@ -7,13 +7,82 @@ That list is a best-effort filter, not a complete one.
 """
 import os
 import sys
+import time
 
 MAX_BYTES = 16 * 1024 * 1024
 BLOCKED_DIRS = {".ssh", ".aws", ".gnupg", ".kube", ".azure", "keychains"}
 BLOCKED_NAMES = {".netrc", ".git-credentials", ".npmrc", ".pypirc", "guard.key", "authorized_keys", "known_hosts"}
 BLOCKED_PREFIXES = (".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 DEFAULT_ROOTS = ("~/Desktop", "~/Documents", "~/Downloads")
+# Looking a file up by its name alone: how far and how long to search, and what never to walk into.
+MAX_DEPTH, MAX_SCANNED, MAX_SECONDS, MAX_MATCHES = 4, 30000, 3.0, 8
+SKIP_DIRS = {"node_modules", "library", "venv", "__pycache__", "site-packages", "appdata", "$recycle.bin", "windows"}
 QUOTES = "\"'“”‘’`"
+
+
+def _unquote(arg):
+    """`arg` without quotes and shell escapes (`\\ ` becomes a space), but still not made into a path."""
+    s = (arg or "").strip().strip(QUOTES).strip()
+    if sys.platform == "win32":
+        return s
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            out.append(s[i + 1])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def bare_name(arg):
+    """The file name if `arg` is only a name (no folder, no ~), else None. Such a name is looked up in the folders."""
+    s = _unquote(arg)
+    if not s or s.startswith("~") or "/" in s or "\\" in s or os.path.isabs(s) or (len(s) > 1 and s[1] == ":"):
+        return None
+    return s
+
+
+def find_by_name(name, folders, now=time.monotonic):
+    """Real paths of files called `name` (any letter case) inside `folders`, searching a few levels deep.
+    Hidden and system folders are skipped, links to folders are not followed, and the search stops after a few
+    seconds, so a huge disk can't hang the chat."""
+    want = name.lower()
+    found, seen, scanned = [], set(), [0]
+    deadline = now() + MAX_SECONDS
+
+    def walk(folder, depth):
+        if depth > MAX_DEPTH or len(found) > MAX_MATCHES or now() > deadline or scanned[0] > MAX_SCANNED:
+            return
+        try:
+            with os.scandir(folder) as it:
+                entries = sorted(it, key=lambda e: e.name.lower())
+        except OSError:
+            return
+        for e in entries:
+            scanned[0] += 1
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if not e.name.startswith(".") and e.name.lower() not in SKIP_DIRS:
+                        walk(e.path, depth + 1)
+                elif e.name.lower() == want and e.is_file():
+                    real = os.path.realpath(e.path)
+                    if real not in seen:
+                        seen.add(real)
+                        found.append(real)
+            except OSError:
+                continue
+
+    for folder in folders:
+        walk(folder, 0)
+    return found[:MAX_MATCHES + 1]
+
+
+def show(path):
+    """A path with the home folder written as ~ (shorter in a chat message)."""
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
 
 def parse_path(arg):
