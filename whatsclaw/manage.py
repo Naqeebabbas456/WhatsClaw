@@ -293,11 +293,22 @@ def _files_status(show, out):
             show("ok", f"{label}: supported")
         else:
             show("fail", f"{label}: the '{module}' package is missing; run pip install -e .")
+    from . import pdfout
+
+    if importlib.util.find_spec("fpdf") and all(os.path.isfile(os.path.join(pdfout.FONT_DIR, n))
+                                                 for n in pdfout.FILES.values()):
+        show("ok", "PDF replies: supported (built in)")
+        if pdfout.shaping_available():
+            show("ok", "Arabic and Urdu text in PDFs: shaped correctly")
+        else:
+            show("warn", "Arabic and Urdu letters won't join in PDFs: run pip install uharfbuzz")
+    else:
+        show("fail", "PDF replies: the 'fpdf2' package or a bundled font is missing; run pip install -e .")
     soffice = office.find_soffice()
     if soffice:
-        show("ok", f"LibreOffice found ({soffice}): old DOC/XLS/PPT can be read and PDFs can be made")
+        show("ok", f"LibreOffice found ({soffice}): old DOC/XLS/PPT can be read and DOC/XLS/PPT/ODS/ODP can be made")
     else:
-        show("warn", "LibreOffice not found: old DOC/XLS/PPT can't be read, and PDF replies become DOCX files")
+        show("warn", "LibreOffice not found: old DOC/XLS/PPT can't be read, and DOC/XLS/PPT/ODS/ODP replies become DOCX, XLSX or PPTX files")
     if ocr.available():
         show("ok", "OCR available: scanned PDFs can be read")
     else:

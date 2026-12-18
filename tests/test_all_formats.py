@@ -72,8 +72,9 @@ class WiredFormatTests(Base):
         reply = "".join(f'<file name="x{e[1:]}{e}">## T\n- a</file>' for e in (".pdf", ".doc", ".xls", ".ods", ".ppt"))
         with mock.patch("whatsclaw.office.find_soffice", return_value=None):
             text, files = materialize(reply, self.out, [])
-        self.assertEqual([f.name for f in files], ["xpdf.docx", "xdoc.docx", "xxls.xlsx", "xods.xlsx", "xppt.pptx"])
-        self.assertIn("can't make PDFs", text)
+        # PDF no longer needs LibreOffice: it is written here
+        self.assertEqual([f.name for f in files], ["xpdf.pdf", "xdoc.docx", "xxls.xlsx", "xods.xlsx", "xppt.pptx"])
+        self.assertNotIn("can't make PDFs", text)
         self.assertIn("can't make .doc files", text)
         self.assertIn("editable .xlsx", text)
         self.assertIn("editable .pptx", text)
@@ -101,7 +102,7 @@ open(os.path.join(outdir, stem + "." + target), "wb").write(("FAKE-" + target + 
         return mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ["PATH"]})
 
     def test_every_format_is_converted_from_the_right_base(self):
-        expect = {".pdf": "word/document.xml", ".doc": "word/document.xml", ".xls": "xl/workbook.xml",
+        expect = {".doc": "word/document.xml", ".xls": "xl/workbook.xml",
                   ".ods": "xl/workbook.xml", ".ppt": "ppt/presentation.xml", ".odp": "ppt/presentation.xml"}
         with self.fake_soffice():
             for ext, base in expect.items():

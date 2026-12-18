@@ -227,11 +227,18 @@ the agent is told where, so an agent that can read files still gets all of it.
 
   | Format | How it is made |
   |---|---|
-  | DOCX, XLSX, PPTX, RTF, ODT, MD, TXT, CSV, JSON, XML, HTML | Directly on your computer, no extra software |
-  | PDF, DOC, XLS, PPT, ODS, ODP | A DOCX, XLSX or PPTX is built first and converted with LibreOffice. Without LibreOffice you get that DOCX, XLSX or PPTX and a note saying why |
+  | DOCX, XLSX, PPTX, RTF, ODT, **PDF**, MD, TXT, CSV, JSON, XML, HTML | Directly on your computer, no extra software |
+  | DOC, XLS, PPT, ODS, ODP | A DOCX, XLSX or PPTX is built first and converted with LibreOffice. Without LibreOffice you get that DOCX, XLSX or PPTX and a note saying why |
 
-  A PDF or other file you send cannot be edited in place; you get the updated content as a new file in the same
-  format. Not supported as output: EPUB, ZIP and other formats (the agent can still send them if it saved them in
+  **PDFs are written by WhatsClaw itself** (fpdf2 with bundled Noto fonts, SIL Open Font License), so a PDF reply
+  works on any computer. Latin, Greek and Cyrillic text uses Noto Sans, and Arabic, Urdu and Persian use Noto
+  Naskh with right-to-left shaping (`uharfbuzz`, installed with WhatsClaw). Not covered by the bundled fonts:
+  Chinese, Japanese, Korean, Hebrew, Devanagari and emoji. They appear as empty boxes, so ask for DOCX in that case.
+  If the built-in writer ever fails, LibreOffice is tried next, and then you get a DOCX and a note.
+
+  A PDF you send cannot be edited in place. WhatsClaw reads its text, applies your changes and **rebuilds** it as a
+  new PDF: the wording is right, but the original layout, fonts and images are not kept. Other files come back in the
+  same format. Not supported as output: EPUB, ZIP and other formats (the agent can still send them if it saved them in
   `outbox/`, see below).
 - **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
   `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).

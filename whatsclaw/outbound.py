@@ -13,13 +13,17 @@ The model can include, anywhere in its reply:
 Everything outside the tags is the chat message.
 """
 import json
+import logging
 import mimetypes
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from .docs import apply_docx_edits, markdown_to_docx
 from .media import safe_name
+
+log = logging.getLogger(__name__)
 
 PROTOCOL = (
     "You can send files back to the user. To send a NEW file, write "
@@ -52,6 +56,7 @@ TEXT_EXTS = {".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv",
              ".json": "application/json", ".xml": "text/xml", ".html": "text/html"}
 MAX_FILES = 5
 # Formats made by building a DOCX/XLSX/PPTX first and converting it with LibreOffice: ext -> (base format).
+# PDF is written by the built-in writer first; this entry is only its fallback.
 CONVERT = {".pdf": "docx", ".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".ods": "xlsx", ".odp": "pptx"}
 NATIVE_DOC = {".rtf", ".odt"}   # written without LibreOffice
 MAX_SEND_BYTES = 16 * 1024 * 1024
@@ -149,6 +154,26 @@ def _build_base(base, body, dst):
     {"docx": markdown_to_docx, "xlsx": markdown_to_xlsx, "pptx": markdown_to_pptx}[base](body, dst)
 
 
+def _write_pdf(body, outdir, stem, notes, files):
+    """Write a PDF with the built-in writer. Returns False (and writes nothing) if it can't, so the caller falls back."""
+    from . import pdfout
+
+    dst = os.path.join(outdir, stem + ".pdf")
+    try:
+        pdfout.markdown_to_pdf(body, dst)
+    except Exception as e:  # PdfUnavailable, a font problem or a layout failure: never lose the reply over it
+        log.warning("built-in PDF writer failed: %s", e)
+        if os.path.exists(dst):
+            os.remove(dst)
+        return False
+    files.append(OutFile(dst, stem + ".pdf", MIMES[".pdf"]))
+    if not pdfout.shaping_available() and any(
+            unicodedata.bidirectional(c) in ("R", "AL") for c in body):
+        notes.append("Note: right-to-left letters (Arabic, Urdu) won't join correctly in this PDF because "
+                     "the text-shaping package isn't installed (pip install uharfbuzz).")
+    return True
+
+
 def _new_file(raw, body, outdir, notes, files):
     from . import office
     from .formats import markdown_to_odt, markdown_to_rtf
@@ -157,6 +182,9 @@ def _new_file(raw, body, outdir, notes, files):
     name = safe_name(raw, "file.txt")
     stem, ext = os.path.splitext(name)
     ext = ext.lower()
+    if ext == ".pdf":  # written here, so it works on any computer; LibreOffice is only a fallback
+        if _write_pdf(body, outdir, stem, notes, files):
+            return
     if ext in CONVERT:  # the same format the user sent, made by converting through LibreOffice
         import tempfile
 

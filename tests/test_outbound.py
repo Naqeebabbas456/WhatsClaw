@@ -77,13 +77,15 @@ class OutboundTest(unittest.TestCase):
         self.assertEqual(files, [])
         self.assertIn("malformed", text)
 
-    def test_new_files_docx_from_markdown_and_pdf_fallback(self):
+    def test_new_files_docx_from_markdown_and_a_real_pdf_without_libreoffice(self):
         reply = 'Here.\n<file name="New CV.docx"># Jane\n- built **things**\n1. first</file><file name="cv.pdf">hello</file>'
         with mock.patch("whatsclaw.office.find_soffice", return_value=None):  # no LibreOffice here
             text, files = materialize(reply, os.path.join(self.d, "o"), [])
-        self.assertEqual([f.name for f in files], ["New CV.docx", "cv.docx"])
-        self.assertIn("can't make PDFs", text)
+        self.assertEqual([f.name for f in files], ["New CV.docx", "cv.pdf"])
+        self.assertNotIn("can't make", text)
         self.assertEqual(texts(files[0].path), ["Jane", "built things", "first"])
+        with open(files[1].path, "rb") as f:
+            self.assertTrue(f.read().startswith(b"%PDF"))
 
     def test_text_files_and_unknown_extension_and_path_traversal(self):
         reply = '<file name="../../notes.md"># hi</file><file name="x.exe">MZ</file>'

@@ -250,19 +250,29 @@ open(os.path.join(outdir, stem + ".pdf"), "wb").write(b"%PDF-1.4 fake")
         os.chmod(exe, 0o755)
         return mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ["PATH"]})
 
-    def test_pdf_is_made_through_libreoffice(self):
-        with self.fake_soffice():
+    def test_pdf_is_written_here_without_calling_libreoffice(self):
+        with self.fake_soffice(fail=True):  # would fail if it were used
             text, files = materialize('<file name="Report.pdf"># Title\n- point</file>', self.out, [])
         self.assertEqual([(f.name, f.mime) for f in files], [("Report.pdf", "application/pdf")])
         with open(files[0].path, "rb") as f:
             self.assertTrue(f.read().startswith(b"%PDF"))
         self.assertNotIn("can't make PDFs", text)
 
-    def test_failed_conversion_falls_back_to_docx_with_a_reason(self):
-        with self.fake_soffice(fail=True):
+    def test_if_the_builtin_writer_fails_libreoffice_is_the_fallback(self):
+        with mock.patch("whatsclaw.pdfout.markdown_to_pdf", side_effect=RuntimeError("boom")), self.fake_soffice():
+            text, files = materialize('<file name="Report.pdf"># Title\n- point</file>', self.out, [])
+        self.assertEqual([f.name for f in files], ["Report.pdf"])
+        with open(files[0].path, "rb") as f:
+            self.assertTrue(f.read().startswith(b"%PDF"))
+        self.assertEqual(os.listdir(self.out), ["Report.pdf"])
+
+    def test_if_both_fail_the_reply_becomes_a_docx_with_a_reason(self):
+        with mock.patch("whatsclaw.pdfout.markdown_to_pdf", side_effect=RuntimeError("boom")), \
+                mock.patch("whatsclaw.office.find_soffice", return_value=None):
             text, files = materialize('<file name="Report.pdf">hello</file>', self.out, [])
         self.assertEqual([f.name for f in files], ["Report.docx"])
         self.assertIn("can't make PDFs", text)
+        self.assertEqual(os.listdir(self.out), ["Report.docx"])
 
 
 if __name__ == "__main__":
