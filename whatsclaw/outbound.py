@@ -44,7 +44,9 @@ PROTOCOL = (
     "with the [slide.n] numbers. A PDF cannot be edited in place: return its updated content as a new "
     ".docx or .pdf file. Put a short summary of what you changed outside the tags. Never describe a file "
     "you did not actually include. If you can write files, you may also send any file you saved in the "
-    'outbox/ folder with <send file="outbox/NAME"/> (any type, up to 16 MB).'
+    'outbox/ folder with <send file="outbox/NAME"/> (any type, up to 16 MB). You cannot send a file from elsewhere '
+    "on the computer yourself: if the user wants one, tell them to send !send /full/path/to/file in the chat, and do "
+    "not search other folders for a way around this."
 )
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

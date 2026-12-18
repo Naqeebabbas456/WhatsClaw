@@ -46,16 +46,17 @@ def _secret(home, create=False):
     return value
 
 
-def sign(home, agent, create=False):
+def sign(home, agent, create=False, purpose="allow-dangerous"):
+    """A signature only this computer's guard.key can make. `purpose` keeps one unlock from standing in for another."""
     secret = _secret(home, create)
     if not secret:
         return None
-    return hmac.new(secret.encode("ascii"), f"allow-dangerous:{agent}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(secret.encode("ascii"), f"{purpose}:{agent}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def verify(home, agent, token):
-    """True only for a token made by `whatsclaw allow-dangerous` on this computer, for this agent."""
-    expected = sign(home, agent)
+def verify(home, agent, token, purpose="allow-dangerous"):
+    """True only for a token made by the matching `whatsclaw allow-...` command on this computer, for this agent."""
+    expected = sign(home, agent, purpose=purpose)
     return bool(expected and token and hmac.compare_digest(expected, str(token)))
 
 

@@ -95,6 +95,8 @@ background service is not built in yet; use `launchd`, `systemd`, Task Scheduler
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
 | `whatsclaw deps [TOOL...] [--install] [--languages]` | Shows LibreOffice, Tesseract and Poppler, and the preferred install commands for this OS (Homebrew, apt/dnf/pacman/zypper, winget or Chocolatey). `--install` runs them after you confirm, and only a human at a terminal can use it. |
+| `whatsclaw allow-send [NAME]` | Turn on `!send PATH` for an agent: you can then pull any file off this computer into the chat. You must run it yourself in a terminal; it asks you to type a code. |
+| `whatsclaw disallow-send [NAME]` | Turn `!send` off again. |
 | `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |
 | `whatsclaw allow-dangerous [NAME]` | Unlock `+danger` for an agent. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-dangerous [NAME]` | Lock `+danger` again. |
@@ -262,6 +264,16 @@ the agent is told where, so an agent that can read files still gets all of it.
   new PDF: the wording is right, but the original layout, fonts and images are not kept. Other files come back in the
   same format. Not supported as output: EPUB, ZIP and other formats (the agent can still send them if it saved them in
   `outbox/`, see below).
+- **A file already on your computer:** turn on `!send` once, at the computer, with `whatsclaw allow-send`, then type
+  `!send /full/path/to/file` in the chat (a path from your home folder, like `Desktop/bd cv/CV.pdf`, also works, and
+  quotes or `\ ` for spaces are fine). WhatsClaw uploads that file itself: nothing is copied and no agent or
+  approval is involved, so it works the same in every mode. Like dangerous mode, it can only be switched on by a
+  person at the keyboard, with a typed code, and an agent can neither run the command nor forge the unlock. It is
+  per agent, takes effect at once, and every `!send` is written to that agent's `audit.log`. Never sent, whatever is
+  typed: `.ssh`, `.aws`, `.gnupg` and `.kube` folders, `.env` files, private keys, `.netrc`, `.git-credentials`, and
+  WhatsClaw's own folder (a best-effort list, not a complete one). Up to 16 MB per file. **Trade-off:** anyone who can
+  message the agent (for example someone holding your unlocked phone) can then pull files off the computer, and
+  agent chats aren't end-to-end encrypted. Turn it off with `whatsclaw disallow-send`.
 - **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
   `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).
 - Up to 5 files per reply, sent a couple of seconds apart (WhatsApp allows 12 sends a minute).

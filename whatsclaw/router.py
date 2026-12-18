@@ -40,6 +40,14 @@ GO = ("go", "go ahead", "run it", "do it")
 
 HELP = whatsapp_help()
 
+SEND_OFF = ("Sending files from this computer is turned off. To turn it on, run this yourself in a terminal on that "
+            "computer: whatsclaw allow-send {name}")
+
+
+def _size(n):
+    return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, round(n / 1024))} KB"
+
+
 STREAM_OFF = ("Stream mode is locked for this agent (allow_stream = false in config.toml). To allow it, remove that "
               "line or set it to true, then restart WhatsClaw.")
 AUTO_OFF = ("Auto mode is locked for this agent (allow_auto = false in config.toml). To allow it, remove that "
@@ -91,7 +99,8 @@ class Reply:
 class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
-                 on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None):
+                 on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None,
+                 send_allowed=None, send_audit=None, protected=()):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -103,9 +112,27 @@ class Router:
         self.deny_rules = list(deny_rules)
         self.models = list(models)  # the model names a chat may pick (empty: the Claude aliases, for Claude backends)
         self.default_model = default_model or (lambda: M.default_for(backend.name))
+        self.send_allowed = send_allowed or (lambda: False)  # only `whatsclaw allow-send` can make this true
+        self.send_audit = send_audit or (lambda session, action, outcome: None)
+        self.protected = list(protected)  # folders !send must never read from (WhatsClaw's own)
         self.clock = clock
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
+
+    def _send(self, raw):
+        """`!send PATH`: you typed it, so WhatsClaw sends the file itself (no agent), if `whatsclaw allow-send` was run."""
+        from .outbound import OutFile, mime_for
+        from .sendfiles import check
+
+        if not self.send_allowed():
+            return Reply(SEND_OFF.format(name=self.agent_name or "NAME"))
+        real, why = check(raw, self.protected)
+        if why:
+            self.send_audit(self.store.last, f"!send {raw[:300]}", f"refused: {why}")
+            return Reply(why)
+        name = os.path.basename(real)
+        self.send_audit(self.store.last, f"!send {real}", "sent")
+        return Reply(f"Sending {name} ({_size(os.path.getsize(real))}).", [OutFile(real, name, mime_for(name))])
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
@@ -286,6 +313,8 @@ class Router:
             return Reply(self.about() if self.about else f"Backend: {self.backend.name}")
         if low == "!help":
             return Reply(HELP)
+        if low == "!send" or low.startswith("!send ") or low.startswith("!send\n"):
+            return self._send(t[5:].strip())
         if low.startswith("!forget "):
             name = t.split(None, 1)[1].lstrip("@").lower()
             self.store.forget(name)

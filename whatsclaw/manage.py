@@ -412,7 +412,19 @@ Only turn this on for a computer or a virtual machine you could afford to lose. 
 {minutes} minutes per session, and every command is listed in the chat and in the agent's audit log."""
 
 
-def _pick_agent(cfg, name, out):
+SEND_WARNING = """\
+SEND FILES FROM THIS COMPUTER: please read this.
+
+With this on, you can type !send /path/to/file in the WhatsApp chat and WhatsClaw uploads that file from this
+computer ({user}), wherever it is, with no copy and no approval step. Anyone who can message this agent can do the
+same: someone holding your unlocked phone could pull documents off this computer. WhatsApp agent chats are not
+end-to-end encrypted, so the file passes through WhatsApp too.
+
+Never sent, whatever is typed: ssh, aws and gpg folders, .env files, private keys and WhatsClaw's own settings.
+That list is a best-effort filter, not a complete one. Agents cannot use this: only a message you type does."""
+
+
+def _pick_agent(cfg, name, out, command="allow-dangerous"):
     names = [a.name for a in cfg.agents]
     if name:
         if name.lower() not in names:
@@ -421,7 +433,7 @@ def _pick_agent(cfg, name, out):
         return cfg.agent(name.lower())
     if len(cfg.agents) == 1:
         return cfg.agents[0]
-    out("Which agent? Run again with its name: whatsclaw allow-dangerous NAME   (agents: " + ", ".join(names) + ")")
+    out(f"Which agent? Run again with its name: whatsclaw {command} NAME   (agents: " + ", ".join(names) + ")")
     return None
 
 
@@ -458,6 +470,58 @@ def cmd_allow_dangerous(args, home, out=print, ask=input, env=os.environ, stdin=
     out(f"\nDangerous mode is now ALLOWED for agent {agent.name!r} ({where}).\n"
         "It works right away; no restart is needed. In WhatsApp send +danger (or '@name +danger').\n"
         f"Revoke it any time with: whatsclaw disallow-dangerous {agent.name}")
+    return 0
+
+
+def cmd_allow_send(args, home, out=print, ask=input, env=os.environ, stdin=None, stdout=None, make_code=None):
+    """Turn on !send for one agent. Only a person at a terminal can do this (see guard.py)."""
+    try:
+        guard.require_human(env, stdin, stdout)
+    except guard.GuardError as e:
+        out(str(e))
+        return 2
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out, "allow-send")
+    if agent is None:
+        return 1
+    out(SEND_WARNING.format(user=os.environ.get("USER") or os.environ.get("USERNAME") or "your account"))
+    code = make_code() if make_code else f"{secrets.randbelow(10000):04d}"
+    out(f"\nTo allow sending files from this computer for agent {agent.name!r}, type this code: {code}")
+    try:
+        typed = ask("> ").strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed != code:
+        out("The code didn't match. Nothing was changed.")
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("send_auth", guard.sign(home, agent.name, create=True, purpose="allow-send"))
+    settings.set("allow_send_files", True)
+    try:
+        C.set_agent_key(home, agent.name, "allow_send_files", True)
+        where = f"settings and {C.config_path(home)}"
+    except C.ConfigError as e:
+        where = f"settings only (config.toml not changed: {e})"
+    out(f"\nSending files is now ALLOWED for agent {agent.name!r} ({where}).\n"
+        "It works right away; no restart is needed. In WhatsApp send: !send /full/path/to/file\n"
+        f"Turn it off any time with: whatsclaw disallow-send {agent.name}")
+    return 0
+
+
+def cmd_disallow_send(args, home, out=print, env=os.environ):
+    """Turn !send off again. Safe to run from anywhere (it only removes permission)."""
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out, "disallow-send")
+    if agent is None:
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("allow_send_files", False)
+    settings.set("send_auth", None)
+    try:
+        C.set_agent_key(home, agent.name, "allow_send_files", False)
+    except C.ConfigError:
+        pass
+    out(f"Sending files from this computer is turned off again for agent {agent.name!r}.")
     return 0
 
 

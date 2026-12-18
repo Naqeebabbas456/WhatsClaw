@@ -166,6 +166,19 @@ def build_parser(home=None):
     undang.add_argument("name", nargs="?", metavar="NAME", help="the agent (optional when you have only one)")
     undang.set_defaults(func=lambda args, home: manage.cmd_disallow_dangerous(args, home))
 
+    snd = sub.add_parser("allow-send", formatter_class=raw,
+                         help="let '!send PATH' send files from this computer (you must run this yourself)",
+                         description="Turn on '!send /path/to/file' in the WhatsApp chat for an agent: WhatsClaw then uploads\n"
+                                     "that file straight from this computer, with no copy and no agent. You must run this\n"
+                                     "yourself in a terminal and type back a code. Turn it off with disallow-send.",
+                         epilog="Examples:\n  whatsclaw allow-send\n  whatsclaw allow-send work")
+    snd.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    snd.set_defaults(func=lambda args, home: manage.cmd_allow_send(args, home))
+
+    unsnd = sub.add_parser("disallow-send", help="turn '!send PATH' off again for an agent")
+    unsnd.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    unsnd.set_defaults(func=lambda args, home: manage.cmd_disallow_send(args, home))
+
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
     hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")
     hlp.set_defaults(func=cmd_help)
