@@ -15,7 +15,10 @@ class SessionStore:
             data = {}
         data.setdefault("last", "main")
         data.setdefault("sessions", {})
-        data.setdefault("stream", {})
+        data.setdefault("stream", {})   # older files: {name: true} meant approval mode
+        data.setdefault("modes", {})
+        data.setdefault("until", {})    # name -> time a dangerous session expires
+        data.setdefault("return", {})   # name -> the mode to go back to after a plan is approved
         return data
 
     def _save(self, data):
@@ -47,21 +50,43 @@ class SessionStore:
         data["last"] = name
         self._save(data)
 
+    def mode(self, name, now=None):
+        """The session's mode: 'chat' (no tools) unless it was switched. An expired dangerous session is 'default'."""
+        data = self._load()
+        mode = data["modes"].get(name) or ("default" if data["stream"].get(name) else "chat")
+        until = data["until"].get(name)
+        if mode == "danger" and until is not None and now is not None and now > until:
+            return "default"
+        return mode
+
+    def set_mode(self, name, mode, until=None, previous=None):
+        data = self._load()
+        data["stream"].pop(name, None)
+        if mode == "chat":
+            data["modes"].pop(name, None)
+        else:
+            data["modes"][name] = mode
+        data["until"].pop(name, None)
+        if until is not None:
+            data["until"][name] = until
+        if previous is not None:
+            data["return"][name] = previous
+        self._save(data)
+
+    def return_mode(self, name):
+        return self._load()["return"].get(name, "default")
+
     def is_stream(self, name):
-        return bool(self._load()["stream"].get(name))
+        return self.mode(name) != "chat"
 
     def set_stream(self, name, on):
-        data = self._load()
-        if on:
-            data["stream"][name] = True
-        else:
-            data["stream"].pop(name, None)
-        self._save(data)
+        self.set_mode(name, "default" if on else "chat")
 
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
-        data["stream"].pop(name, None)
+        for key in ("stream", "modes", "until", "return"):
+            data[key].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"
         self._save(data)
