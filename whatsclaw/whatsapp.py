@@ -5,6 +5,8 @@ import time
 
 import requests
 
+from .style import split_message
+
 BASE = "https://api.whatsapp.com/agent/v1"
 MAX_TEXT = 4000  # API limit is 4096 characters per text message
 
@@ -59,11 +61,11 @@ class AgentClient:
 
     def send_text(self, to, text):
         # Limits: 12 sends/min, no concurrent sends to one recipient.
-        for i in range(0, max(len(text), 1), MAX_TEXT):
+        for part in split_message(text, MAX_TEXT):
             r = self.http.post(
                 f"{self.base}/messages",
                 json={"messaging_product": "whatsapp", "to": to, "type": "text",
-                      "text": {"body": text[i:i + MAX_TEXT]}},
+                      "text": {"body": part}},
                 timeout=60,
             )
             if r.status_code == 429:

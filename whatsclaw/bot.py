@@ -10,6 +10,7 @@ from .backends.base import TurnHandle
 from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
 from .stt import TranscribeError
 from .router import TurnIO
+from .style import to_whatsapp
 from .whatsapp import AuthError, PollConflict, iter_messages
 
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
@@ -209,6 +210,7 @@ class Bot:
         self.deliver(sender, reply, heard)
 
     def deliver(self, sender, reply, heard=None):
+        reply.text = to_whatsapp(reply.text)
         if heard:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
