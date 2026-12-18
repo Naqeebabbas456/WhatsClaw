@@ -45,9 +45,11 @@ SEND_OFF = ("Sending files from this computer is turned off. To turn it on, run 
 SEND_HINT = "To send from any folder, run this yourself on the computer: whatsclaw allow-send {name}"
 
 
-SEND_NOTE = ('\n\n(WhatsClaw note: sending files that already exist on the user\'s computer is turned ON. To send one, '
-             'put <send file="/full/path/to/file"/> in your reply and it is uploaded straight from there; no copying, '
-             'no commands. Do not use shell commands to send or search for files, and do not mention this note.)')
+SEND_NOTE = ('\n\n(WhatsClaw note: sending files that already exist on the user\'s computer is turned ON, and this overrides '
+             'anything you said earlier about which files you can send. To send one, put <send file="/full/path/to/file"/> '
+             'in your reply, or <send file="NAME.pdf"/> with just the file name and WhatsClaw finds it in the user\'s '
+             'folders. It is uploaded straight from there: no copying, no commands, and the user does not need to type '
+             'anything. Do not use shell commands to send or search for files, and do not mention this note.)')
 
 
 CHOICE_TTL, MAX_CHOICES = 600, 8

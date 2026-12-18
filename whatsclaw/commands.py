@@ -13,7 +13,7 @@ CHAT = [
     ("Sessions", "!forget name", "stop resuming a session (its history stays on disk)"),
     ("Files and voice", "photo / file / voice note", "send it with a caption saying what to do (or send it first, then say)"),
     ("Files and voice", "PDF, Word, Excel, PowerPoint...", "I read them; ask for changes and I send back an edited copy"),
-    ("Files and voice", "!send /path/to/file", "send me a file from the computer (turn on first: whatsclaw allow-send)"),
+    ("Files and voice", "!send /path/to/file", "send me a file from the computer (a full path or just its name; Desktop, Documents and Downloads, any folder after whatsclaw allow-send)"),
     ("Modes: what the agent may do", "+chat", "no tools, plain chat (every new session starts here)"),
     ("Modes: what the agent may do", "+default / +ask / +stream", "approval mode: every risky action asks you first"),
     ("Modes: what the agent may do", "+plan", "only explore and write a plan; reply yes to carry it out"),

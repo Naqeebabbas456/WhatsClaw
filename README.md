@@ -264,20 +264,29 @@ the agent is told where, so an agent that can read files still gets all of it.
   new PDF: the wording is right, but the original layout, fonts and images are not kept. Other files come back in the
   same format. Not supported as output: EPUB, ZIP and other formats (the agent can still send them if it saved them in
   `outbox/`, see below).
-- **A file already on your computer:** turn on `!send` once, at the computer, with `whatsclaw allow-send`, then type
-  `!send /full/path/to/file` in the chat (a path from your home folder, like `Desktop/bd cv/CV.pdf`, also works, and
-  quotes or `\ ` for spaces are fine). WhatsClaw uploads that file itself: nothing is copied and no agent or
-  approval is involved, so it works the same in every mode. Like dangerous mode, it can only be switched on by a
-  person at the keyboard, with a typed code, and an agent can neither run the command nor forge the unlock. It is
-  per agent, takes effect at once, and every `!send` is written to that agent's `audit.log`. Never sent, whatever is
-  typed: `.ssh`, `.aws`, `.gnupg` and `.kube` folders, `.env` files, private keys, `.netrc`, `.git-credentials`, and
-  WhatsClaw's own folder (a best-effort list, not a complete one). Up to 16 MB per file. **Trade-off:** anyone who can
-  message the agent (for example someone holding your unlocked phone) can then pull files off the computer, and
-  agent chats aren't end-to-end encrypted. Turn it off with `whatsclaw disallow-send`.
-  **You can also just ask in plain words** ("send me my CV from the Desktop"): while the switch is on, each message
-  tells the agent it may reply with `<send file="/full/path"/>`, and WhatsClaw uploads that file through the same
-  checks and audit log. That means an agent that was tricked by a document or web page could also send a file, so
-  keep the switch off when you don't need it.
+- **A file already on your computer.** Two states, per agent:
+
+  | | You type `!send PATH` or `!send NAME` | You ask in plain words ("send me my CV") |
+  |---|---|---|
+  | **Default** (no switch) | works for files in `send_roots` (default `~/Desktop`, `~/Documents`, `~/Downloads`) | the agent can't send computer files; its reply says how |
+  | **`whatsclaw allow-send` on** | works from any folder | **the agent sends the file itself**, so you never type `!send` |
+
+  `PATH` is a full path (a path from your home folder like `Desktop/bd cv/CV.pdf` also works; quotes and `\ ` for
+  spaces are fine). `NAME` is just a file name, such as `!send CV.pdf`: it is looked up, any letter case, in the allowed
+  folders (and in your home folder when the switch is on), four levels deep and for about three seconds at most.
+  One match is sent. Several matches give a numbered list, and `!send 2` picks one (the list lasts 10 minutes). The
+  agent can use a name the same way. WhatsClaw uploads the file itself: nothing is copied, and no approval is involved,
+  so it works the same in every mode. Change the default folders with `send_roots = [...]` in `config.toml` (an empty
+  list turns the default `!send` off until you run `whatsclaw allow-send`). Every send or refusal is written to that
+  agent's `audit.log`. Never sent, in any state, whatever is typed: `.ssh`, `.aws`, `.gnupg` and `.kube` folders, `.env`
+  files, private keys, `.netrc`, `.git-credentials`, and WhatsClaw's own folder (a best-effort list, not a complete
+  one). Up to 16 MB per file. Turn the switch off with `whatsclaw disallow-send`; a bare `!send` tells you the state.
+
+  **Trade-offs.** Anyone who can message the agent (for example someone holding your unlocked phone) can pull files
+  from the allowed folders even in the default state, and from anywhere once you run `allow-send`. Agent chats aren't
+  end-to-end encrypted. With the switch on, an agent tricked by a document or web page could also send a file, so keep
+  it off when you don't need it. Set `send_roots = []` if you don't want any `!send` without the switch.
+
   **How an agent is kept from switching this on for itself** (the same layers protect dangerous mode):
   1. `whatsclaw allow-send` refuses unless it runs at a real terminal, without the marker every agent process
      carries, and (macOS and Linux) *not as a descendant of the running `whatsclaw run`*, which is where every agent

@@ -232,7 +232,7 @@ def _new_file(raw, body, outdir, notes, files):
         files.append(OutFile(dst, name, TEXT_EXTS[ext]))
 
 
-PLACEHOLDER_PATH = "/full/path/to/file"
+PLACEHOLDER_PATHS = {"/full/path/to/file", "NAME.pdf"}  # the examples in the instructions
 _ABSOLUTE = re.compile(r"^(/|~|[A-Za-z]:[\\/])")
 
 
@@ -261,7 +261,7 @@ def materialize(text, outdir, attachments=(), external=None):
     sent = set()
     for m in SEND_RE.finditer(text):
         raw = m.group(1)
-        if raw.strip() == PLACEHOLDER_PATH:  # the example path from the instructions, echoed back: not a real request
+        if raw.strip() in PLACEHOLDER_PATHS:  # an example from the instructions, echoed back: not a real request
             continue
         from_computer = external is not None and bool(_ABSOLUTE.match(raw.strip())) and not _inside(raw, outdir)
         if from_computer:
