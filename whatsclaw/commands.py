@@ -80,8 +80,8 @@ def whatsapp_help():
     """The same commands as a compact message for the WhatsApp chat."""
     lines = []
     for group, items in _groups().items():
-        lines.append(group.split(":")[0].upper())
-        lines += [f"{syntax} - {text}" for syntax, text in items]
+        lines.append(f"*{group.split(':')[0]}*")
+        lines += [f"- `{syntax}`: {text}" for syntax, text in items]
         lines.append("")
     return "\n".join(lines).rstrip()
 

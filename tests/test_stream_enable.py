@@ -217,7 +217,7 @@ class EndToEndChatTests(unittest.TestCase):
         self.say("yes")
         self.assertTrue(self.has("Stream mode is enabled"))
         self.say("go")  # now a real stream turn that asks for approval
-        self.assertTrue(wait_for(lambda: self.has("wants to:\nnpm test")))
+        self.assertTrue(wait_for(lambda: self.has("wants to:\n```npm test```")))
         self.say("yes")  # this yes answers the approval, not the enable question
         self.assertTrue(wait_for(lambda: self.has("[@main] ran it")))
         self.say("+chat")

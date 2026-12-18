@@ -158,7 +158,8 @@ class Broker:
             try:
                 text = summary if len(summary) <= MAX_SHOWN else (
                     summary[:MAX_SHOWN] + f"\n... ({len(summary) - MAX_SHOWN} more characters not shown)")
-                self.send(f"\U0001F510 #{req.number} [@{session}] wants to:\n{text}\n\n"
+                # In a code block, so a command such as ls *.py is shown exactly as written, not styled.
+                self.send(f"\U0001F510 #{req.number} [@{session}] wants to:\n```{text.replace('```', chr(39) * 3)}```\n\n"
                           f"Reply yes / no / always")
                 answered = req.event.wait(self.timeout)
             finally:

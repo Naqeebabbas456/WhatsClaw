@@ -94,7 +94,7 @@ class BrokerTests(unittest.TestCase):
     def test_yes(self):
         b, sent = self.make()
         t, out = self.ask_in_thread(b)
-        self.assertIn("#1 [@work] wants to:\nnpm test", sent[0])
+        self.assertIn("#1 [@work] wants to:\n```npm test```", sent[0])
         self.assertEqual(b.intercept("yes"), "Allowed #1.")
         t.join(2)
         self.assertEqual(out, ["yes"])
