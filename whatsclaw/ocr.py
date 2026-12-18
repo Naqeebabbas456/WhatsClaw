@@ -4,7 +4,7 @@ import os
 import subprocess
 import tempfile
 
-from .compat import agent_env, find_binary
+from .compat import agent_env, find_tool
 
 MAX_PAGES = 10
 DPI = 150
@@ -12,7 +12,7 @@ PAGE_TIMEOUT = 120
 
 
 def available():
-    return bool(find_binary("pdftoppm") and find_binary("tesseract"))
+    return bool(find_tool("pdftoppm") and find_tool("tesseract"))
 
 
 def ocr_pdf(path, lang=None, max_pages=MAX_PAGES):
@@ -23,14 +23,14 @@ def ocr_pdf(path, lang=None, max_pages=MAX_PAGES):
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            subprocess.run(["pdftoppm", "-r", str(DPI), "-png", "-l", str(max_pages), path,
+            subprocess.run([find_tool("pdftoppm"), "-r", str(DPI), "-png", "-l", str(max_pages), path,
                             os.path.join(tmp, "p")], capture_output=True, timeout=PAGE_TIMEOUT * 2,
                            env=agent_env(), check=True)
         except (subprocess.SubprocessError, OSError):
             return ""
         for n, png in enumerate(sorted(glob.glob(os.path.join(tmp, "p*.png"))), 1):
             try:
-                r = subprocess.run(["tesseract", png, "stdout", "-l", lang], capture_output=True, text=True,
+                r = subprocess.run([find_tool("tesseract"), png, "stdout", "-l", lang], capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", timeout=PAGE_TIMEOUT, env=agent_env())
             except (subprocess.SubprocessError, OSError):
                 continue

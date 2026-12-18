@@ -40,6 +40,41 @@ def find_binary(binary):
     return shutil.which(name)
 
 
+def _extra_dirs(name):
+    """Places an optional tool lives when its installer doesn't add it to PATH (common on Windows, and for
+    Homebrew when WhatsClaw is started from a service)."""
+    import glob
+    import sys
+
+    if sys.platform == "win32":
+        pf = [os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")]
+        local = os.environ.get("LOCALAPPDATA", "")
+        home = os.path.expanduser("~")
+        found = []
+        if name == "tesseract":
+            found += [os.path.join(p, "Tesseract-OCR") for p in pf] + [os.path.join(local, "Programs", "Tesseract-OCR")]
+        if name == "pdftoppm":
+            found += glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "oschwartz10612.Poppler*",
+                                            "*", "Library", "bin"))
+            found += glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "oschwartz10612.Poppler*",
+                                            "Library", "bin"))
+            found += [os.path.join(home, "scoop", "shims"), os.path.join(r"C:\ProgramData", "chocolatey", "bin")]
+        return found
+    return ["/opt/homebrew/bin", "/usr/local/bin"] if sys.platform == "darwin" else []
+
+
+def find_tool(name):
+    """Full path of an optional helper program (tesseract, pdftoppm), looking beyond PATH, or None."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for folder in _extra_dirs(name):
+        found = shutil.which(name, path=folder)
+        if found:
+            return found
+    return None
+
+
 def version_of(cmd, timeout=20):
     """First line of `<cmd> --version`, or None if it can't be run."""
     try:
