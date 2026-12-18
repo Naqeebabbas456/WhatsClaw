@@ -17,6 +17,7 @@
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -25,34 +26,59 @@ from .approvals import parse_answer
 from .commands import whatsapp_help
 from .compat import safe_component
 from .media import compose_prompt
+from .modes import CHAT, DANGER, DEFAULT, LABELS, MODES, PLAN, parse_token, resolve, tag
 from .outbound import materialize
 from .replay import History
 
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
-STREAM_RE = re.compile(r"^\+stream\b\s*(.*)$", re.S | re.I)
-CHAT_RE = re.compile(r"^\+(?:chat|default)\b\s*(.*)$", re.S | re.I)
+MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(\+?\w+)$", re.I)
+MODE_ONLY_RE = re.compile(r"^!mode\s+(\+?\w+)$", re.I)
 CONFIRM_SECONDS = 300
-MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(off|stream)$", re.I)
-
+PLAN_SECONDS = 3600
+GO = ("go", "go ahead", "run it", "do it")
 
 HELP = whatsapp_help()
 
 STREAM_OFF = ("Stream mode is locked for this agent (allow_stream = false in config.toml). To allow it, remove that "
               "line or set it to true, then restart WhatsClaw.")
+AUTO_OFF = ("Auto mode is locked for this agent (allow_auto = false in config.toml). To allow it, remove that "
+            "line or set it to true, then restart WhatsClaw.")
+NO_APPROVALS = ("The {backend} backend can't ask for approvals yet, so permission modes aren't available. "
+                "Use a claude-cli agent for +default, +plan, +edits, +auto and +danger.")
 ENABLE_PROMPT = ("Stream mode isn't enabled for this agent yet. It lets the agent run commands and edit files on your "
                  "computer, but only after you approve each action, and some things (like sudo) stay blocked. "
-                 "Enable it and switch @{name} to stream mode? Reply yes or no.")
+                 "Enable it and switch @{name} to {mode} mode? Reply yes or no.")
+AUTO_PROMPT = ("Auto mode lets Claude decide by itself which commands and edits are safe, and run them WITHOUT asking "
+               "you. You'll see each one listed afterwards, but you can't stop one before it runs. Some things stay "
+               "blocked (sudo, ssh keys, WhatsClaw's own settings), but that is a best-effort filter, not a sandbox. "
+               "Enable auto mode and switch @{name} to it? Reply yes or no.")
+DANGER_LOCKED = ("Dangerous mode is locked. It can't be turned on from WhatsApp: you have to do it yourself, at the "
+                 "keyboard of the computer running WhatsClaw. Open a terminal there and run:\n\n"
+                 "    whatsclaw allow-dangerous {agent}\n\n"
+                 "It asks you to type a code to confirm. After that, send +danger again. (An agent can't run this "
+                 "command for you; it is blocked on purpose.)")
 STREAM_NOTICE = ("\n\nHeads-up: agent chats are not end-to-end encrypted, so commands and their output pass through "
                  "WhatsApp. Don't run anything that prints passwords or keys. Every risky action will ask you first; "
                  "reply yes / no / always. !stop cancels a task, +chat goes back to normal chat.")
+SWITCHED = {
+    "plan": "Plan mode is on for @{name}: the agent explores and writes a plan, and nothing runs until you say yes. "
+            "Send the task.",
+    "edits": "Edits mode is on for @{name}: file edits go through without asking and are listed; commands still ask.",
+    "auto": "Auto mode is on for @{name}: Claude decides what is safe and runs it without asking you. Every command "
+            "is listed. +default goes back to asking, !stop cancels a task.",
+    "danger": "\u26A0 DANGEROUS mode is on for @{name} for {minutes} minutes: no permission checks at all. Every "
+              "command is listed. +default goes back to asking, !stop cancels a task.",
+}
 
 
 @dataclass
 class TurnIO:
-    """What a streamed turn needs from the bot: approvals, progress lines and a way to cancel."""
-    decide: object   # (session, tool, input) -> (allowed, message)
+    """What a streamed turn needs from the bot: approvals, progress lines, cancelling and an audit record."""
+    decide: object    # (session, tool, input) -> (allowed, message)
     progress: object  # (tool, input) -> None
     handle: object = None
+    record: object = None  # (session, mode, tool, input) -> None; called for modes where nothing asks first
+    visible: bool = False  # set by the router: show every tool call, even after the fact
 
 
 @dataclass
@@ -63,72 +89,146 @@ class Reply:
 
 class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
-                 on_stream_change=None, clock=time.time):
+                 on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
+                 on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=()):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
-        self.stream_enabled = stream_enabled  # stream mode is on for this agent
-        self.stream_locked = stream_locked    # allow_stream = false: the chat may not turn it on
+        self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
+        self.stream_locked = stream_locked    # allow_stream = false: the chat may not turn them on
         self.on_stream_change = on_stream_change  # called with True/False so the choice survives a restart
+        self.auto_enabled, self.auto_locked, self.on_auto_change = auto_enabled, auto_locked, on_auto_change
+        self.dangerous_allowed = dangerous_allowed or (lambda: False)  # only `whatsclaw allow-dangerous` can make this true
+        self.agent_name, self.danger_minutes, self.turn_timeout = agent_name, danger_minutes, turn_timeout
+        self.deny_rules = list(deny_rules)
         self.clock = clock
-        self._confirm = None  # (session name, expiry time) while we wait for a yes/no to enable stream mode
+        self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
+        self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
 
     def _target(self, t):
-        """(session name, message body, "stream" / "chat" / None) for an ordinary message."""
+        """(session name, message body, mode asked for or None) for an ordinary message."""
         m = NAME_RE.match(t)
         name, body = (m.group(1).lower(), (m.group(2) or "").strip()) if m else (self.store.last, t)
-        sm = STREAM_RE.match(body)
-        if sm:
-            return name, sm.group(1).strip(), "stream"
-        cm = CHAT_RE.match(body)
-        return (name, cm.group(1).strip(), "chat") if cm else (name, body, None)
+        parsed = parse_token(body)
+        return (name, parsed[1], parsed[0]) if parsed else (name, body, None)
 
-    def _set_stream_enabled(self, on):
-        self.stream_enabled = on
-        if self.on_stream_change:
-            self.on_stream_change(on)
-
-    def _finish_enable(self, name, yes):
-        if not yes:
-            return Reply("OK, stream mode stays off.")
-        self._set_stream_enabled(True)
-        self.store.set_stream(name, True)
-        self.store.set_last(name)
-        return Reply(f"Stream mode is enabled, and @{name} is now in stream mode. Send your instruction."
-                     + STREAM_NOTICE.format(name=name))
+    def mode_of(self, name):
+        """The session's mode right now. A mode whose permission was withdrawn or ran out counts as approval mode."""
+        mode = self.store.mode(name, self.clock())
+        if mode not in MODES or mode == CHAT:
+            return CHAT
+        if not (self.stream_enabled and getattr(self.backend, "streaming", False)):
+            return CHAT
+        if (mode == "auto" and not self.auto_enabled) or (mode == DANGER and not self.dangerous_allowed()):
+            return DEFAULT
+        return mode
 
     def is_streaming(self, name):
-        return bool(self.stream_enabled and getattr(self.backend, "streaming", False) and self.store.is_stream(name))
+        return self.mode_of(name) != CHAT
+
+    def _gate(self, mode):
+        """May this mode be entered right now? ('ok', None), ('refuse', message) or ('confirm', kind)."""
+        tier = MODES[mode].tier
+        if tier == "none":
+            return "ok", None
+        if not getattr(self.backend, "streaming", False):
+            return "refuse", NO_APPROVALS.format(backend=self.backend.name)
+        if tier == "danger":
+            return ("ok", None) if self.dangerous_allowed() else ("refuse", DANGER_LOCKED.format(agent=self.agent_name or "NAME"))
+        if tier == "auto":
+            if self.auto_enabled and self.stream_enabled:
+                return "ok", None
+            return ("refuse", AUTO_OFF) if self.auto_locked else ("confirm", "auto")
+        if self.stream_enabled:
+            return "ok", None
+        return ("refuse", STREAM_OFF) if self.stream_locked else ("confirm", "stream")
+
+    def _plan_answer(self, t):
+        """'yes' / 'no' if this message answers a plan that is waiting, else None."""
+        if not self._plan or self.clock() > self._plan[1]:
+            return None
+        if t.lower() in GO:
+            return "yes"
+        answer = parse_answer(t)
+        return answer[0] if answer and answer[1] is None and answer[0] in ("yes", "no") else None
 
     def wants_stream(self, text):
         """True when this message must run as a background stream turn (so approvals can arrive meanwhile)."""
         t = text.strip()
         if not t or t.startswith("!"):
             return False
-        name, body, flag = self._target(t)
-        if flag == "stream":
-            return bool(self.stream_enabled and getattr(self.backend, "streaming", False))
-        return flag is None and self.is_streaming(name)
+        if self._plan_answer(t) == "yes":
+            return True
+        name, body, mode = self._target(t)
+        if mode is None:
+            return self.is_streaming(name)
+        return mode != CHAT and self._gate(mode)[0] == "ok"
+
+    def _set_stream_enabled(self, on):
+        self.stream_enabled = on
+        if self.on_stream_change:
+            self.on_stream_change(on)
+
+    def _set_auto_enabled(self, on):
+        self.auto_enabled = on
+        if self.on_auto_change:
+            self.on_auto_change(on)
+
+    def _switch(self, name, mode):
+        """Put a session in a mode. Returns the one-line message about it."""
+        prev = self.store.mode(name, self.clock())
+        previous = (prev if prev not in (CHAT, PLAN) else DEFAULT) if mode == PLAN else None
+        until = self.clock() + self.danger_minutes * 60 if mode == DANGER else None
+        self.store.set_mode(name, mode, until=until, previous=previous)
+        self.store.set_last(name)
+        if mode == DEFAULT:
+            return f"Stream mode is on for @{name}." + (STREAM_NOTICE if prev == CHAT else "")
+        return SWITCHED[mode].format(name=name, minutes=self.danger_minutes)
+
+    def _finish_enable(self, kind, name, mode, yes):
+        if not yes:
+            return Reply(f"OK, {'auto' if kind == 'auto' else 'stream'} mode stays off.")
+        self._set_stream_enabled(True)
+        if kind == "auto":
+            self._set_auto_enabled(True)
+        if mode == DEFAULT:
+            self._switch(name, mode)
+            return Reply(f"Stream mode is enabled, and @{name} is now in stream mode. Send your instruction."
+                         + STREAM_NOTICE)
+        return Reply(f"Enabled. " + self._switch(name, mode))
 
     def handle(self, text, attachments=(), io=None):
         t = text.strip()
         low = t.lower()
-        pending, self._confirm = self._confirm, None  # a question is only good for the very next message
-        if pending:
+        confirm, self._confirm = self._confirm, None  # a question is only good for the very next message
+        if confirm:
+            kind, cname, cmode, expiry = confirm
             answer = parse_answer(t)
-            if self.clock() <= pending[1] and answer and answer[1] is None and answer[0] in ("yes", "no"):
-                return self._finish_enable(pending[0], answer[0] == "yes")
+            if self.clock() <= expiry and answer and answer[1] is None and answer[0] in ("yes", "no"):
+                return self._finish_enable(kind, cname, cmode, answer[0] == "yes")
+        plan_answer = self._plan_answer(t)
+        plan, self._plan = self._plan, None
+        if plan_answer == "no":
+            return Reply(f"OK, @{plan[0]} stays in plan mode. Tell me what to change.")
+        if plan_answer == "yes":
+            name, back = plan[0], self.store.return_mode(plan[0])
+            if back in (CHAT, PLAN) or self._gate(back)[0] != "ok":
+                back = DEFAULT
+            if self._gate(back)[0] == "ok":
+                self._switch(name, back)
+                t, low = f"@{name} The plan is approved. Carry it out now.", ""
         if low in ("!stream disable", "!stream off"):
             self._set_stream_enabled(False)
+            self._set_auto_enabled(False)
             return Reply("Stream mode is turned off for this agent (nothing can run commands now). "
                          "Send +stream to turn it on again.")
         if low == "!sessions":
             names = ", ".join(self.store.names()) or "(none yet)"
             return Reply(f"Sessions: {names}\nCurrent: @{self.store.last}\n"
-                    f"Backend: {self.backend.name}\n"
-                    "Use '@name message' to switch or create one.")
+                         f"Backend: {self.backend.name}\n"
+                         "Use '@name message' to switch or create one.")
         if low == "!agents":
             return Reply(self.about() if self.about else f"Backend: {self.backend.name}")
         if low == "!help":
@@ -138,47 +238,54 @@ class Router:
             self.store.forget(name)
             History(os.path.join(self.workspace(name), "history.json")).clear()
             return Reply(f"Forgot @{name}. Its history stays on disk, but it won't be resumed.")
+        if low == "!mode":
+            name = self.store.last
+            mode = self.mode_of(name)
+            return Reply(f"@{name} is in {mode} mode: {MODES[mode].summary}.\nSwitch with +chat, +default, +plan, "
+                         "+edits, +auto or +danger (or '!mode NAME auto').")
         mm = MODE_RE.match(t)
-        if mm:
-            name, mode = mm.group(1).lower(), mm.group(2).lower()
-            if mode == "off":
-                self.store.set_stream(name, False)
-                return Reply(f"@{name} is back to normal chat (no tools).")
-            t = f"@{name} +stream"
-        name, body, flag = self._target(t)
+        if mm and resolve(mm.group(2)):
+            t = f"@{mm.group(1).lower()} +{resolve(mm.group(2))}"
+        elif mm:
+            return Reply(f"I don't know the mode {mm.group(2)!r}. Modes: chat, default, plan, edits, auto, danger.")
+        else:
+            mo = MODE_ONLY_RE.match(t)
+            if mo and resolve(mo.group(1)):
+                t = f"+{resolve(mo.group(1))}"
+        name, body, mode = self._target(t)
         notice = ""
-        if flag == "stream":
-            if not getattr(self.backend, "streaming", False):
-                return Reply(f"The {self.backend.name} backend can't ask for approvals yet, so +stream isn't "
-                             "available. Use a claude-cli agent for stream sessions.")
-            if not self.stream_enabled:
-                if self.stream_locked:
-                    return Reply(STREAM_OFF)
-                self._confirm = (name, self.clock() + CONFIRM_SECONDS)
-                return Reply(ENABLE_PROMPT.format(name=name))
-            first = not self.store.is_stream(name)
-            self.store.set_stream(name, True)
-            if first:
-                notice = STREAM_NOTICE.format(name=name)
-            if not body:
-                self.store.set_last(name)
-                return Reply(f"Stream mode is on for @{name}." + notice)
-        elif flag == "chat":
-            self.store.set_stream(name, False)
+        if mode == CHAT:
+            self.store.set_mode(name, CHAT)
             if not body:
                 self.store.set_last(name)
                 return Reply(f"@{name} is back to normal chat (no tools).")
+        elif mode is not None:
+            kind, info = self._gate(mode)
+            if kind == "refuse":
+                return Reply(info)
+            if kind == "confirm":
+                self._confirm = (info, name, mode, self.clock() + CONFIRM_SECONDS)
+                return Reply((ENABLE_PROMPT if info == "stream" else AUTO_PROMPT).format(name=name, mode=mode))
+            message = self._switch(name, mode)
+            if not body:
+                return Reply(message)
+            notice = "\n\n" + message if mode != DEFAULT else message[len(f"Stream mode is on for @{name}."):]
         elif not body:
             self.store.set_last(name)
             return Reply(f"Switched to @{name}. Your next messages go there.")
-        stream = self.is_streaming(name)
-        if stream and io is None:
+        mode = self.mode_of(name)
+        if mode != CHAT and io is None:
             return Reply("Stream sessions run in the background; please send that again.")
-        reply = self._ask(name, body, attachments, io if stream else None)
-        reply.text = f"[@{name}] " + reply.text + notice
+        reply = self._ask(name, body, attachments, io if mode != CHAT else None, mode)
+        reply.text = f"{tag(name, mode)} " + reply.text + notice
+        if mode == PLAN:
+            back = self.store.return_mode(name)
+            self._plan = (name, self.clock() + PLAN_SECONDS)
+            reply.text += (f"\n\nNothing has run. Reply yes to carry out this plan (then @{name} goes back to "
+                           f"{back if back not in (CHAT, PLAN) else DEFAULT} mode), or tell me what to change.")
         return reply
 
-    def _ask(self, name, body, attachments, io=None):
+    def _ask(self, name, body, attachments, io=None, mode=CHAT):
         sess = self.store.get(name)
         if sess and sess["backend"] != self.backend.name:
             return Reply(f"Session @{name} was made with the {sess['backend']} backend but "
@@ -204,9 +311,27 @@ class Router:
             history = History(os.path.join(work, "history.json"))
             prompt = history.render(prompt)
         if io is not None:
-            text, new_id = self.backend.ask_stream(
-                prompt, sid, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
-                decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=io.progress, handle=io.handle)
+            spec = MODES[mode]
+            io.visible = spec.visible
+
+            def progress(tool, tool_input):
+                io.progress(tool, tool_input)
+                if spec.visible and io.record:
+                    io.record(name, mode, tool, tool_input)
+
+            timer = None
+            if not spec.asks and io.handle is not None:  # nothing waits for you here, so a runaway task needs a limit
+                timer = threading.Timer(self.turn_timeout, self._time_out, (io.handle,))
+                timer.daemon = True
+                timer.start()
+            try:
+                text, new_id = self.backend.ask_stream(
+                    prompt, sid, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
+                    decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=progress,
+                    handle=io.handle, mode=mode, deny_rules=self.deny_rules)
+            finally:
+                if timer:
+                    timer.cancel()
         else:
             text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
                                             attachments=moved, workdir=work)
@@ -218,3 +343,7 @@ class Router:
             names = ", ".join(a.name for a in moved)
             history.append(body or f"(sent {names})", clean)
         return Reply(clean, files)
+
+    def _time_out(self, handle):
+        handle.reason = f"time limit of {self.turn_timeout // 60} min reached"
+        handle.cancel()

@@ -71,7 +71,10 @@ class Progress:
 
     def flush(self):
         with self._lock:
-            lines, self.lines, self.last = self.lines[-8:], [], self.clock()
+            all_lines, self.lines, self.last = self.lines, [], self.clock()
+        lines = all_lines[-8:]
+        if len(all_lines) > len(lines):
+            lines.insert(0, f"(+{len(all_lines) - len(lines)} earlier, see audit.log)")
         if lines:
             try:
                 self.send("\n".join(lines))
@@ -252,13 +255,17 @@ class Bot:
             progress.flush()  # show what happened so far before asking about the next step
             return self.gate.decide(session, tool, tool_input)
 
-        io = TurnIO(decide=decide, progress=progress.add, handle=handle)
+        io = TurnIO(decide=decide, progress=progress.add, handle=handle, record=self.gate.record)
         try:
             with Typing(self.client, message_id, self.typing_every, self.log):
                 reply = self.router.handle(text, files, io=io)
+            if io.visible:
+                progress.flush()  # modes that never ask: show everything that ran, before the answer
         except Exception as e:  # noqa: BLE001
+            if io.visible:
+                progress.flush()
             if handle.cancelled:
-                self.client.send_text(sender, "Task stopped.")
+                self.client.send_text(sender, f"Task stopped ({handle.reason})." if handle.reason else "Task stopped.")
             else:
                 self.log(f"stream turn error: {e!r}")
                 self.client.send_text(sender, f"Sorry, the task hit an error ({type(e).__name__}: {str(e)[:200]}). "

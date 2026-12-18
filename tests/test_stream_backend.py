@@ -17,6 +17,10 @@ FAKE = textwrap.dedent('''
     def out(o): sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     if mode == "crash":
         sys.stderr.write("boom: not signed in\\n"); sys.exit(3)
+    if mode == "env":
+        out({"type": "result", "subtype": "success", "is_error": False, "session_id": sid,
+             "result": __import__("os").environ.get("WHATSCLAW_AGENT", "MISSING")})
+        sys.exit(0)
     if mode == "hang":
         sys.stdin.readline()
     out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "touch x"}}]}})
@@ -81,6 +85,48 @@ class StreamBackendTests(unittest.TestCase):
         with self.assertRaises(BackendError) as cm:
             self.ask(lambda tool, i: (True, ""), handle=handle)
         self.assertEqual(str(cm.exception), "stopped")
+
+    def test_agent_processes_are_marked(self):
+        os.environ["FAKE_MODE"] = "env"
+        text, _ = self.ask(lambda tool, i: (True, ""))
+        self.assertEqual(text, "1")  # so `whatsclaw allow-dangerous` can tell it runs inside an agent
+
+    def flags(self, mode, rules=()):
+        import subprocess
+        import whatsclaw.backends.claude_cli as mod
+        captured, real = {}, subprocess.Popen
+
+        def spy(cmd, **kw):
+            captured["cmd"] = cmd
+            return real(cmd, **kw)
+        mod.subprocess.Popen = spy
+        try:
+            self.backend.ask_stream("hi", None, workdir=os.path.join(self.tmp, "w"), decide=lambda t, i: (True, ""),
+                                    mode=mode, deny_rules=rules)
+        except BackendError:
+            pass
+        finally:
+            mod.subprocess.Popen = real
+        return captured["cmd"]
+
+    def test_each_mode_uses_its_own_flags(self):
+        want = {"default": ["--permission-mode", "manual"], "plan": ["--permission-mode", "plan"],
+                "edits": ["--permission-mode", "acceptEdits"], "auto": ["--permission-mode", "auto"]}
+        for mode, flags in want.items():
+            cmd = self.flags(mode)
+            self.assertEqual(cmd[cmd.index("--permission-mode"):cmd.index("--permission-mode") + 2], flags, mode)
+            self.assertNotIn("--dangerously-skip-permissions", cmd, mode)
+        cmd = self.flags("danger")
+        self.assertIn("--dangerously-skip-permissions", cmd)
+        self.assertNotIn("--permission-mode", cmd)
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")  # saved user rules never apply, in any mode
+
+    def test_deny_rules_come_last_and_chat_has_no_stream_flags(self):
+        cmd = self.flags("auto", ["Bash(sudo *)", "Edit(~/.whatsclaw/**)"])
+        self.assertEqual(cmd[-3:], ["--disallowedTools", "Bash(sudo *)", "Edit(~/.whatsclaw/**)"])
+        self.assertNotIn("--disallowedTools", self.flags("default"))
+        with self.assertRaises(BackendError):
+            self.backend.ask_stream("hi", None, workdir=self.tmp, decide=lambda t, i: (True, ""), mode="chat")
 
     def test_command_line(self):
         captured = {}

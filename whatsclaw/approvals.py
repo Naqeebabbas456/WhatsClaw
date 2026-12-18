@@ -34,6 +34,16 @@ HARD_DENY = [re.compile(p, re.I) for p in (
     r"(^|[\s/\"'=])\.(ssh|aws|gnupg)(/|\b)", r"(^|[\s/\"'=])\.env(\.\w+)?(\s|$|[\"'])",
     r"\bid_(rsa|ed25519|ecdsa)\b", r"\bchmod\s+(-\w+\s+)*[0-7]*777\s+/",
 )]
+# What an agent must never touch or run: WhatsClaw's own settings, secrets and logs, and the command that unlocks
+# dangerous mode. The agents' working folders live inside the same folder and stay open. (Case-sensitive on
+# purpose: the program is `whatsclaw`; a project folder called WhatsClaw is fine.)
+_FILES = (r"(?:config\.toml(?:\.bak)?|guard\.key|keys(?![\w.-])|(?:agents/[^/\s'\"`]+/)?"
+          r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock))")
+GUARDED = [re.compile(p) for p in (
+    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|doctor|run|list|help)\b",
+    r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"guard\.key",
+    r"\.whatsclaw/" + _FILES, r"\.whatsclaw/?(?=$|[\s;&|\"'`)])",
+)]
 SHELL_META = re.compile(r"[;&|<>`$\n\\(){}]")
 
 
@@ -78,10 +88,18 @@ def short(tool, tool_input):
     return f"{icon} {tool} {path}".strip()[:120]
 
 
+def protected_patterns(home):
+    """Patterns for WhatsClaw's sensitive files inside its home folder, and for the folder itself. The agents'
+    working folders (home/agents/NAME/workspaces/...) are deliberately not covered."""
+    base = re.escape(os.path.abspath(os.path.expanduser(str(home))).replace("\\", "/"))
+    return [re.compile(base + "/" + _FILES, re.I), re.compile(base + r"/?(?=$|[\s;&|\"'`)])", re.I)]
+
+
 class Policy:
     """Decides ask / allow / deny before the owner is bothered."""
 
-    def __init__(self, allow=(), deny=()):
+    def __init__(self, allow=(), deny=(), protected=()):
+        self.protected = [rx for p in protected if str(p).strip() for rx in protected_patterns(p)]
         self.allow = [a.strip() for a in allow if str(a).strip()]
         self.deny = [d.strip().lower() for d in deny if str(d).strip()]
         self._always = {}  # session -> set of exact summaries the owner chose "always" for
@@ -89,7 +107,8 @@ class Policy:
 
     def check(self, session, tool, tool_input, summary):
         low = summary.lower()
-        if any(p.search(summary) for p in HARD_DENY) or any(d in low for d in self.deny):
+        if (any(p.search(summary) for p in HARD_DENY) or any(g.search(summary) for g in GUARDED)
+                or any(d in low for d in self.deny) or any(rx.search(summary.replace("\\", "/")) for rx in self.protected)):
             return "deny"
         if tool == "Bash" and not SHELL_META.search(summary):
             # an allow entry matches whole words from the start: "git status" allows "git status -s" but not "git statusx"
@@ -200,6 +219,10 @@ class Gatekeeper:
         if self.audit:
             self.audit.write(session=session, tool=tool, action=summary[:2000], outcome=outcome)
 
+    def record(self, session, mode, tool, tool_input):
+        """Log an action in a mode where nothing asked first (auto, edits, dangerous)."""
+        self._log(session, tool, describe(tool, tool_input), f"ran ({mode} mode)")
+
     def decide(self, session, tool, tool_input):
         """Return (allowed, message_for_the_agent)."""
         summary = describe(tool, tool_input)
@@ -223,3 +246,32 @@ class Gatekeeper:
             self.notify(f"Approval timed out after {int(self.broker.timeout)}s, so it was rejected.")
             return False, TIMED_OUT
         return False, STOPPED if answer == "stopped" else REJECTED
+
+
+def claude_deny_rules(home, extra=()):
+    """Deny rules for the claude CLI (--disallowedTools). They matter most in the modes where Claude never asks
+    us (auto, dangerous, edits), because there our own policy is not consulted. Best-effort patterns, not a sandbox.
+    Only WhatsClaw's sensitive files are covered: the agents' working folders sit inside the same folder and stay open."""
+    def path(p):  # Claude's rule syntax: ~/x is under the home folder, //x is absolute
+        p = os.path.abspath(os.path.expanduser(p)).replace("\\", "/")
+        user = os.path.expanduser("~").replace("\\", "/")
+        return "~" + p[len(user):] if p == user or p.startswith(user + "/") else "/" + p
+    h = path(home)
+    name = os.path.basename(h.rstrip("/")) or "whatsclaw"
+    rules = ["Bash(sudo *)", "Bash(doas *)", "Bash(mkfs*)", "Bash(dd if=*)", "Bash(rm -rf /*)", "Bash(rm -rf ~*)",
+             "Bash(rm -rf $HOME*)", "Bash(*| sh)", "Bash(*| bash)", "Bash(*| zsh)",
+             "Bash(whatsclaw *)", "Bash(*whatsclaw allow*)", "Bash(*allow-dangerous*)", "Bash(*allow_dangerous*)",
+             "Bash(*dangerous_auth*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
+    for target in ("config.toml*", "keys*", "agents/*/settings.json*", "agents/*/sessions.json*",
+                   "agents/*/state.json*", "agents/*/audit.log*", "settings.json*", "sessions.json*", "state.json*",
+                   "audit.log*"):
+        rules.append(f"Bash(*{name}/{target})")
+    changed = ["config.toml*", "guard.key", "keys/**", "*.json", "*.log", "*.lock", "agents/*/*.json", "agents/*/*.log",
+               "agents/*/*.lock"]
+    secret = ["guard.key", "keys/**", "settings.json", "agents/*/settings.json"]
+    rules += [f"{tool}({h}/{target})" for tool in ("Edit", "Write") for target in changed]
+    rules += [f"Read({h}/{target})" for target in secret]
+    for target in ("**/.ssh/**", "**/.aws/**", "**/.gnupg/**", "**/.env", "**/.env.*"):
+        rules += [f"Read({target})", f"Edit({target})", f"Write({target})"]
+    rules += [f"Bash({d.strip()}*)" for d in extra if str(d).strip()]
+    return rules

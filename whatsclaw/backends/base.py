@@ -8,6 +8,7 @@ class TurnHandle:
     def __init__(self):
         self.proc = None
         self.cancelled = False
+        self.reason = None  # why it was cancelled, when it wasn't the owner (for example a time limit)
 
     def cancel(self):
         self.cancelled = True
@@ -53,8 +54,9 @@ class Backend:
         raise NotImplementedError
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None,
-                   decide=None, progress=None, handle=None):
-        """Like ask(), but the agent may use tools. Before each risky action call ``decide(tool, input)``,
-        which returns (allowed, message_for_the_agent). ``progress(tool, input)`` reports each tool call and
-        ``handle`` (TurnHandle) lets !stop cancel the turn."""
+                   decide=None, progress=None, handle=None, mode="default", deny_rules=()):
+        """Like ask(), but the agent may use tools. ``mode`` is one of whatsclaw.modes.MODES. Before each risky
+        action call ``decide(tool, input)``, which returns (allowed, message_for_the_agent) (not called in modes
+        where the agent never asks). ``progress(tool, input)`` reports each tool call, ``handle`` (TurnHandle)
+        lets !stop cancel the turn, and ``deny_rules`` are things the agent must never do in any mode."""
         raise NotImplementedError

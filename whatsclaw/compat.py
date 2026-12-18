@@ -22,10 +22,16 @@ def command(binary):
     return [shutil.which(binary) or binary]
 
 
+def agent_env():
+    """The environment for every program an agent starts. WHATSCLAW_AGENT lets `whatsclaw allow-dangerous`
+    see that it was started by an agent, and refuse."""
+    return {**os.environ, "WHATSCLAW_AGENT": "1"}
+
+
 def run(cmd, input_text, cwd, timeout):
     """subprocess.run with UTF-8 in and out (Windows defaults to a legacy code page)."""
     return subprocess.run(cmd, input=input_text, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout, cwd=cwd)
+                          errors="replace", timeout=timeout, cwd=cwd, env=agent_env())
 
 
 def find_binary(binary):

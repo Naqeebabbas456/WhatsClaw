@@ -34,7 +34,7 @@ class RouterEnableTests(unittest.TestCase):
     def test_plus_stream_asks_then_yes_enables(self):
         r = self.router()
         reply = r.handle("+stream")
-        self.assertEqual(reply.text, ENABLE_PROMPT.format(name="main"))
+        self.assertEqual(reply.text, ENABLE_PROMPT.format(name="main", mode="default"))
         self.assertFalse(r.stream_enabled)
         self.assertEqual(self.changes, [])
         reply = r.handle("yes")
@@ -108,10 +108,11 @@ class RouterEnableTests(unittest.TestCase):
     def test_chat_with_a_message_runs_it_as_normal_chat(self):
         r = self.router(enabled=True)
         r.handle("@w +stream")
-        reply = r.handle("@w +default what is 2+2")
+        reply = r.handle("@w +chat what is 2+2")
         self.assertEqual(reply.text, "[@w] plain:what is 2+2")
         self.assertFalse(r.store.is_stream("w"))
         self.assertFalse(r.wants_stream("@w +chat hi"))  # never a stream turn
+        self.assertTrue(r.wants_stream("@w +default hi"))  # +default is approval mode now, not chat
 
     def test_disable_turns_the_agent_off(self):
         r = self.router(enabled=True)

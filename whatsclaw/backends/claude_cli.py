@@ -4,7 +4,8 @@ import subprocess
 import threading
 import uuid
 
-from ..compat import command, find_binary, run, version_of
+from ..compat import agent_env, command, find_binary, run, version_of
+from ..modes import MODES
 from .base import Backend, BackendError
 
 STREAM_TOOLS = "Bash,Read,Edit,Write,Glob,Grep"
@@ -64,12 +65,14 @@ class ClaudeCLIBackend(Backend):
         return r.stdout.strip(), session_id
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None,
-                   decide=None, progress=None, handle=None):
+                   decide=None, progress=None, handle=None, mode="default", deny_rules=()):
         """Run one turn with tools on. Claude Code pauses at every action that needs permission and asks us over
         its streaming protocol (a can_use_tool request); we answer through ``decide``. User and project settings
         are not loaded, so nobody's saved "always allow" rules can approve something behind the owner's back."""
+        if mode not in MODES or not MODES[mode].claude:
+            raise BackendError(f"{self.name} can't run in {mode!r} mode")
         cmd = [*command(self.binary), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-               "--verbose", "--permission-mode", "manual", "--permission-prompts", "host",
+               "--verbose", *MODES[mode].claude, "--permission-prompts", "host",
                "--permission-prompt-tool", "stdio", "--setting-sources", "", "--tools", STREAM_TOOLS,
                "--system-prompt-file", self.prompt_file, "--disable-slash-commands"]
         if self.model:
@@ -83,6 +86,8 @@ class ClaudeCLIBackend(Backend):
             cmd += ["--session-id", session_id]
             if label:
                 cmd += ["--name", label]
+        if deny_rules:  # last: this flag takes a list, so it must not be followed by anything else
+            cmd += ["--disallowedTools", *deny_rules]
         work = workdir or self.cwd
         os.makedirs(work, exist_ok=True)
         hints = [os.path.relpath(a.path, work) for a in attachments if a.kind == "image" or a.mime == "application/pdf"]
@@ -90,7 +95,8 @@ class ClaudeCLIBackend(Backend):
             text += "\n\nView these files with the Read tool: " + ", ".join(hints)
         try:
             proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, encoding="utf-8", errors="replace")
+                                    text=True, encoding="utf-8", errors="replace",
+                                    env=agent_env())
         except OSError as e:
             raise BackendError(f"could not start {self.binary!r}: {e}") from None
         if handle is not None:

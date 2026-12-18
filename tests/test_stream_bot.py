@@ -21,6 +21,7 @@ class FakeBackend(Backend):
     def __init__(self):
         self.calls = []
         self.action = {"command": "npm test"}
+        self.last_kw = {}
         self.block = False
         self.release = threading.Event()
 
@@ -29,11 +30,20 @@ class FakeBackend(Backend):
         return "plain:" + text, session_id or "sid-1"
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None, decide=None,
-                   progress=None, handle=None):
+                   progress=None, handle=None, **kw):
         self.calls.append(("stream", text))
+        self.last_kw = kw
         progress("Read", {"file_path": "a.txt"})
-        if self.block:
-            self.release.wait(5)
+        end = time.time() + 5
+        while self.block and not self.release.is_set() and not handle.cancelled and time.time() < end:
+            time.sleep(0.01)
+        if handle.cancelled:
+            raise BackendError("stopped")
+        if kw.get("mode") in ("auto", "danger", "edits"):  # modes where the agent never asks
+            progress("Bash", self.action)
+            return "ran it without asking", session_id or "sid-1"
+        if kw.get("mode") == "plan":
+            return "Step 1: do the thing. Step 2: check it.", session_id or "sid-1"
         allowed, message = decide("Bash", self.action)
         if handle.cancelled:
             raise BackendError("stopped")
