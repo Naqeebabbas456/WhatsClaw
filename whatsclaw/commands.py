@@ -113,6 +113,7 @@ FILES_WRITE = [
     ("MD, TXT, CSV, JSON, XML, HTML", "sent as written"),
     ("Any file the agent saved", "up to 16 MB, when it can write files (approval and auto modes)"),
 ]
+FILES_INSTALL = "LibreOffice and OCR are optional. On this computer, 'whatsclaw deps' shows what is missing and how to install it."
 
 
 def files_help(indent="  "):
@@ -122,4 +123,4 @@ def files_help(indent="  "):
 
     return ("Files you can send me:\n" + block(FILES_READ) + "\n\nFiles I can send back:\n" + block(FILES_WRITE) +
             "\n\nLimits: 16 MB per file, up to 5 files per reply. Old files are deleted after 30 days "
-            "(keep_files_days in config.toml; 0 keeps them).")
+            "(keep_files_days in config.toml; 0 keeps them).\n" + FILES_INSTALL)

@@ -308,11 +308,12 @@ def _files_status(show, out):
     if soffice:
         show("ok", f"LibreOffice found ({soffice}): old DOC/XLS/PPT can be read and DOC/XLS/PPT/ODS/ODP can be made")
     else:
-        show("warn", "LibreOffice not found: old DOC/XLS/PPT can't be read, and DOC/XLS/PPT/ODS/ODP replies become DOCX, XLSX or PPTX files")
+        show("warn", "LibreOffice not found: old DOC/XLS/PPT can't be read, and DOC/XLS/PPT/ODS/ODP replies become DOCX, XLSX or PPTX files. "
+             "Install it with: whatsclaw deps libreoffice --install")
     if ocr.available():
         show("ok", "OCR available: scanned PDFs can be read")
     else:
-        show("warn", "OCR not available (install tesseract and poppler): scanned PDFs can't be read")
+        show("warn", "OCR not available: scanned PDFs can't be read. Install it with: whatsclaw deps tesseract poppler --install")
 
 
 def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient):

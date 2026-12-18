@@ -50,17 +50,38 @@ Works on **macOS, Linux and Windows** (Python 3.9+). Tests run on all three in C
    whatsclaw --help                                         # every command, agent type and WhatsApp command
    ```
 
-4. Add each agent (it asks for what it needs and tests the key before saving):
+4. *(Optional)* Install the extra programs for old Office files, PDF/DOC/XLS/PPT output and scanned PDFs. WhatsClaw
+   works without them, and `whatsclaw deps` shows what is missing and the exact commands for your computer:
+   ```
+   whatsclaw deps                      # what is installed, and the commands for this computer
+   whatsclaw deps --install            # run them (asks first; may ask for your password)
+   ```
+   | | LibreOffice | OCR: Tesseract and Poppler |
+   |---|---|---|
+   | macOS (Homebrew) | `brew install --cask libreoffice` | `brew install tesseract poppler` |
+   | Ubuntu, Debian, Mint | `sudo apt-get install -y libreoffice-writer libreoffice-calc libreoffice-impress` | `sudo apt-get install -y tesseract-ocr poppler-utils` |
+   | Fedora, RHEL family | `sudo dnf install -y libreoffice-writer libreoffice-calc libreoffice-impress` | `sudo dnf install -y tesseract poppler-utils` |
+   | Arch, Manjaro | `sudo pacman -S --needed libreoffice-fresh` | `sudo pacman -S --needed tesseract tesseract-data-eng poppler` |
+   | openSUSE | `sudo zypper install libreoffice-writer libreoffice-calc libreoffice-impress` | `sudo zypper install tesseract-ocr poppler-tools` |
+   | Windows 10/11 (winget) | `winget install -e --id TheDocumentFoundation.LibreOffice` | `winget install -e --id UB-Mannheim.TesseractOCR` and `winget install -e --id oschwartz10612.Poppler` |
+   | Windows (Chocolatey) | `choco install -y libreoffice-fresh` | `choco install -y tesseract poppler` |
+
+   Use your distribution's own packages on Linux, not the Snap or Flatpak builds: their sandboxes can stop
+   LibreOffice from reading WhatsClaw's temporary folders. Add `--languages` for Urdu and Arabic OCR packs, then set
+   `WHATSCLAW_OCR_LANG=urd+eng`. On Windows the OCR installers don't always add themselves to `PATH`, so WhatsClaw
+   also looks in their usual folders.
+
+5. Add each agent (it asks for what it needs and tests the key before saving):
    ```
    whatsclaw add
    whatsclaw add --name coder --backend codex-cli --account work
    ```
-5. Check everything, then run:
+6. Check everything, then run:
    ```
    whatsclaw doctor --online
    whatsclaw run
    ```
-6. Message the agent in WhatsApp: `@work remember the code is BLUE-7`, then `what's the code?`.
+7. Message the agent in WhatsApp: `@work remember the code is BLUE-7`, then `what's the code?`.
 
 WhatsClaw only answers while it is running. Use an always-on machine for 24/7 replies. Installing it as a
 background service is not built in yet; use `launchd`, `systemd`, Task Scheduler, `tmux` or similar.
@@ -73,6 +94,7 @@ background service is not built in yet; use `launchd`, `systemd`, Task Scheduler
 | `whatsclaw remove NAME` | Remove an agent. Its saved key and data are deleted only if you ask (`--delete-key`, `--delete-data`). |
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
+| `whatsclaw deps [TOOL...] [--install] [--languages]` | Shows LibreOffice, Tesseract and Poppler, and the preferred install commands for this OS (Homebrew, apt/dnf/pacman/zypper, winget or Chocolatey). `--install` runs them after you confirm, and only a human at a terminal can use it. |
 | `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |
 | `whatsclaw allow-dangerous [NAME]` | Unlock `+danger` for an agent. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-dangerous [NAME]` | Lock `+danger` again. |

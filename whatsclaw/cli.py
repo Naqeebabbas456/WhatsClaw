@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, manage
+from . import __version__, deps, manage
 from .backends import available
 from .commands import backends_help, chat_help, files_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
@@ -126,6 +126,21 @@ def build_parser(home=None):
     doc.add_argument("names", nargs="*", metavar="NAME", help="agents to check (default: all)")
     doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
     doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
+
+    dep = sub.add_parser("deps", formatter_class=raw,
+                         help="show the optional programs (LibreOffice, OCR) and how to install them here",
+                         description="Optional programs WhatsClaw can use: LibreOffice (old Office files, DOC/XLS/PPT/ODS/ODP\n"
+                                     "output), Tesseract and Poppler (scanned PDFs). Shows what is installed and the\n"
+                                     "exact commands for this computer: Homebrew on macOS, apt/dnf/pacman/zypper on\n"
+                                     "Linux, winget (or Chocolatey) on Windows.",
+                         epilog="Examples:\n  whatsclaw deps\n  whatsclaw deps --install\n"
+                                "  whatsclaw deps libreoffice --install\n  whatsclaw deps tesseract --languages --install")
+    dep.add_argument("tools", nargs="*", metavar="TOOL",
+                     help="libreoffice, tesseract or poppler (default: all)")
+    dep.add_argument("--install", action="store_true", help="run the install commands (asks first)")
+    dep.add_argument("--languages", action="store_true", help="also install the Urdu and Arabic OCR language packs")
+    dep.add_argument("--yes", action="store_true", help="don't ask before running the commands")
+    dep.set_defaults(func=lambda args, home: deps.cmd_deps(args))
 
     mdl = sub.add_parser("model", formatter_class=raw, help="show or set the default model for every session",
                          description="Show the default model, or set it. With no --agent it applies to every Claude\n"
