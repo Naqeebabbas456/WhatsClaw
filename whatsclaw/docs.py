@@ -2,8 +2,6 @@
 import os
 
 MAX_CHARS = 60000
-TEXT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".yaml", ".yml", ".py",
-             ".js", ".ts", ".java", ".c", ".cpp", ".go", ".rs", ".sh", ".tex", ".log", ".rtf"}
 
 
 def docx_paragraphs(path):
@@ -28,23 +26,68 @@ def pdf_text(path):
     return "\n\n".join((page.extract_text() or "").strip() for page in PdfReader(path).pages).strip()
 
 
-def extract_text(path):
-    """Return (text, note). `text` is '' when nothing could be extracted."""
-    ext = os.path.splitext(path)[1].lower()
+BINARY_CLAIMS = {".docx", ".xlsx", ".pptx", ".pdf", ".odt", ".ods", ".odp", ".epub", ".doc", ".xls", ".ppt"}
+HARD_MAX = 3000000   # never hold more than this many characters of one document
+
+
+def extract_full(path, name=None, mime=None):
+    """Return (text, note) for the whole document (up to HARD_MAX). `text` is '' when unreadable."""
+    from . import filetypes as ft
+    from . import readers as rd
+
     try:
-        if ext == ".docx":
+        det = ft.sniff(path, name, mime)
+        ext = (det.ext or os.path.splitext(name or path)[1]).lower()
+        claimed = os.path.splitext(name or path)[1].lower()
+        note = ""
+        if det.encrypted:
+            return "", "this file is password protected; send an unlocked copy"
+        if det.kind in ("text", "unknown") and claimed in BINARY_CLAIMS:
+            return "", f"could not read file (not a valid {claimed[1:].upper()})"
+        if det.kind == "docx":
             text, note = numbered_docx_text(path), "paragraphs are numbered [n] so edits can target them"
-        elif ext == ".pdf":
-            text, note = pdf_text(path), ""
-        elif ext in TEXT_EXTS:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text, note = f.read(), ""
+        elif det.kind == "pdf":
+            text = pdf_text(path)
+        elif det.kind == "xlsx":
+            text, note = rd.xlsx_text(path), "cells are shown as rows r<n> with columns A, B, C..."
+        elif det.kind == "pptx":
+            text, note = rd.pptx_text(path), "paragraphs are numbered [slide.n] so edits can target them"
+        elif det.kind in ("odt", "ods", "odp"):
+            text = rd.odf_text(path, det.kind)
+        elif det.kind == "rtf":
+            with open(path, "rb") as f:
+                text = rd.rtf_text(f.read(ft.MAX_MEMBER_READ))
+        elif det.kind == "html":
+            with open(path, "rb") as f:
+                text = rd.html_text(f.read(ft.MAX_MEMBER_READ))
+        elif det.kind == "epub":
+            text = rd.epub_text(path)
+        elif det.kind == "eml":
+            text = rd.eml_text(path)
+        elif det.kind == "zip":
+            text = rd.zip_text(path)
+        elif det.kind == "text":
+            with open(path, "rb") as f:
+                text = f.read(ft.MAX_MEMBER_READ).decode("utf-8", "replace")
+        elif det.kind == "legacy":
+            return "", (f"old Office format ({ext or 'binary'}); it needs LibreOffice to read. "
+                        "Send it as DOCX, XLSX, PPTX or PDF instead")
+        elif det.kind == "image":
+            return "", "this is an image, not a document"
         else:
             return "", f"unsupported file type {ext or '(none)'}"
+    except rd.ReadError as e:
+        return "", str(e)
     except Exception as e:  # noqa: BLE001  (corrupt/encrypted files)
         return "", f"could not read file ({type(e).__name__})"
-    if len(text) > MAX_CHARS:
-        text, note = text[:MAX_CHARS], (note + "; " if note else "") + f"truncated to {MAX_CHARS} characters"
+    return text[:HARD_MAX], note
+
+
+def extract_text(path, name=None, mime=None, limit=MAX_CHARS):
+    """Return (text, note), cut to `limit` characters. `text` is '' when nothing could be extracted."""
+    text, note = extract_full(path, name, mime)
+    if len(text) > limit:
+        text, note = text[:limit], (note + "; " if note else "") + f"truncated to {limit} characters"
     return text, note
 
 
