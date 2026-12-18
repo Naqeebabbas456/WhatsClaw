@@ -85,7 +85,7 @@ class Progress:
 class Bot:
     def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH,
                  transcriber=None, log=_stderr, limiter=None, stop=None, conflict_wait=CONFLICT_WAIT, gate=None,
-                 progress_every=PROGRESS_EVERY):
+                 progress_every=PROGRESS_EVERY, file_gap=0):
         self.client, self.router, self.state, self.staging = client, router, state, staging
         self.transcriber = transcriber
         self.log = log
@@ -94,6 +94,7 @@ class Bot:
         self.conflict_wait = conflict_wait
         self.gate = gate  # approvals for stream sessions; None when the agent doesn't allow +stream
         self.progress_every = progress_every
+        self.file_gap = file_gap  # seconds between sent files (WhatsApp allows 12 sends a minute)
         self.active = None  # TurnHandle of the running stream turn, if any
         self._active_lock = threading.Lock()
         self.waiting = {}  # sender -> files received but not yet used in a request
@@ -195,7 +196,9 @@ class Bot:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
             self.client.send_text(sender, reply.text)
-        for f in reply.files:
+        for n, f in enumerate(reply.files):
+            if n and self.file_gap:
+                time.sleep(self.file_gap)
             try:
                 self.client.send_document(sender, f.path, f.name, f.mime)
             except Exception as e:  # noqa: BLE001

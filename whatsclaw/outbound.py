@@ -6,10 +6,12 @@ The model can include, anywhere in its reply:
                                                          md/txt/csv/json/xml/html are sent as-is)
   <docx_edits file="cv.docx"> [ {"op":"replace","index":3,"text":"..."} ] </docx_edits>
                                                          edit a DOCX the user sent, keeping its layout
+  <send file="outbox/report.pdf"/>                       send a file you already wrote into outbox/
 
 Everything outside the tags is the chat message.
 """
 import json
+import mimetypes
 import os
 import re
 from dataclasses import dataclass
@@ -25,15 +27,28 @@ PROTOCOL = (
     '{"op":"insert_after","index":7,"text":"extra line"},{"op":"delete","index":9}]</docx_edits> '
     "using the [n] paragraph numbers you were given; this keeps their formatting. For a PDF or other "
     "document, return the full updated content as a new .docx file. Put a short summary of what you "
-    "changed outside the tags. Never describe a file you did not actually include."
+    "changed outside the tags. Never describe a file you did not actually include. If you can write files, "
+    'you may also send any file you saved in the outbox/ folder with <send file="outbox/NAME"/> '
+    "(any type, up to 16 MB)."
 )
 
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 FILE_RE = re.compile(r'<file\s+name="([^"]+)"\s*>(.*?)</file>', re.S)
 EDIT_RE = re.compile(r'<docx_edits(?:\s+file="([^"]*)")?\s*>(.*?)</docx_edits>', re.S)
 TEXT_EXTS = {".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv",
              ".json": "application/json", ".xml": "text/xml", ".html": "text/html"}
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-MAX_FILES = 3
+MAX_FILES = 5
+MAX_SEND_BYTES = 16 * 1024 * 1024
+SEND_RE = re.compile(r'<send\s+file="([^"]+)"\s*/?>(?:\s*</send>)?')
+MIMES = {".pdf": "application/pdf", ".docx": DOCX_MIME,
+         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+         ".odt": "application/vnd.oasis.opendocument.text",
+         ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+         ".odp": "application/vnd.oasis.opendocument.presentation",
+         ".zip": "application/zip", ".epub": "application/epub+zip", ".rtf": "application/rtf",
+         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+         ".webp": "image/webp", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg"}
 
 
 @dataclass
@@ -41,6 +56,26 @@ class OutFile:
     path: str
     name: str
     mime: str
+
+
+def mime_for(name):
+    ext = os.path.splitext(name)[1].lower()
+    return MIMES.get(ext) or TEXT_EXTS.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def resolve_outbox_file(raw, outdir):
+    """The real path of `raw` if it is a regular file inside `outdir`, else (None, why)."""
+    raw = raw.strip().replace("\\", "/")
+    rel = raw[len("outbox/"):] if raw.startswith("outbox/") else raw
+    box = os.path.realpath(outdir)
+    path = os.path.realpath(os.path.join(box, rel))
+    if path != box and not path.startswith(box + os.sep):
+        return None, "that path is outside the outbox folder"
+    if not os.path.isfile(path):
+        return None, "that file is not in the outbox folder"
+    if os.path.getsize(path) > MAX_SEND_BYTES:
+        return None, "it is over WhatsApp's 16 MB limit"
+    return path, ""
 
 
 def materialize(text, outdir, attachments=()):
@@ -88,7 +123,18 @@ def materialize(text, outdir, attachments=()):
                 f.write(body)
             files.append(OutFile(dst, name, TEXT_EXTS[ext]))
 
-    clean = re.sub(r"\n{3,}", "\n\n", EDIT_RE.sub("", FILE_RE.sub("", text))).strip()
+    sent = set()
+    for m in SEND_RE.finditer(text):
+        path, why = resolve_outbox_file(m.group(1), outdir)
+        label = os.path.basename(m.group(1).replace("\\", "/")) or "file"
+        if path is None:
+            notes.append(f"I could not send {label}: {why}.")
+        elif path not in sent:
+            sent.add(path)
+            name = safe_name(os.path.basename(path), "file")
+            files.append(OutFile(path, name, mime_for(name)))
+
+    clean = re.sub(r"\n{3,}", "\n\n", SEND_RE.sub("", EDIT_RE.sub("", FILE_RE.sub("", text)))).strip()
     if len(files) > MAX_FILES:
         notes.append(f"Only the first {MAX_FILES} files were sent.")
         files = files[:MAX_FILES]

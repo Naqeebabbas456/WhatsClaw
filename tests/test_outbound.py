@@ -91,10 +91,10 @@ class OutboundTest(unittest.TestCase):
 
     def test_plain_reply_is_unchanged_and_file_count_capped(self):
         self.assertEqual(materialize("just text", self.d, []), ("just text", []))
-        many = "".join(f'<file name="f{i}.txt">x</file>' for i in range(5))
+        many = "".join(f'<file name="f{i}.txt">x</file>' for i in range(7))
         text, files = materialize(many, os.path.join(self.d, "o"), [])
-        self.assertEqual(len(files), 3)
-        self.assertIn("first 3", text)
+        self.assertEqual(len(files), 5)
+        self.assertIn("first 5", text)
 
     def test_numbered_text_matches_edit_indices(self):
         self.assertIn("[2] Old job", numbered_docx_text(self.src))
