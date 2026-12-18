@@ -55,6 +55,23 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             parse_config({"agent": [agent(tools="all")]})
 
+    def test_stream_settings(self):
+        a = parse_config({"agent": [agent()]}).agents[0]
+        self.assertEqual((a.allow_stream, a.approval_timeout, a.allow, a.deny, a.options), (False, 600, [], [], {}))
+        a = parse_config({"agent": [agent(allow_stream=True, approval_timeout=30, allow=["git status"],
+                                          deny=["git push"], add_dirs=["~/proj"])]}).agents[0]
+        self.assertEqual((a.allow_stream, a.approval_timeout, a.allow, a.deny), (True, 30, ["git status"], ["git push"]))
+        self.assertEqual(a.options, {"add_dirs": ["~/proj"]})  # backend option, not a stream setting
+
+    def test_stream_must_be_exactly_true(self):
+        self.assertFalse(parse_config({"agent": [agent(allow_stream="yes")]}).agents[0].allow_stream)
+
+    def test_bad_stream_settings_rejected(self):
+        for bad in ({"approval_timeout": 5}, {"approval_timeout": "600"}, {"approval_timeout": True},
+                    {"allow": "git status"}, {"deny": [1]}):
+            with self.assertRaises(ConfigError, msg=str(bad)):
+                parse_config({"agent": [agent(**bad)]})
+
     def test_no_agents_rejected(self):
         with self.assertRaises(ConfigError):
             parse_config({})

@@ -15,6 +15,7 @@ class SessionStore:
             data = {}
         data.setdefault("last", "main")
         data.setdefault("sessions", {})
+        data.setdefault("stream", {})
         return data
 
     def _save(self, data):
@@ -46,9 +47,21 @@ class SessionStore:
         data["last"] = name
         self._save(data)
 
+    def is_stream(self, name):
+        return bool(self._load()["stream"].get(name))
+
+    def set_stream(self, name, on):
+        data = self._load()
+        if on:
+            data["stream"][name] = True
+        else:
+            data["stream"].pop(name, None)
+        self._save(data)
+
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
+        data["stream"].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"
         self._save(data)

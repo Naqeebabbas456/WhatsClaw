@@ -6,6 +6,9 @@
   !sessions       -> list sessions
   !forget name    -> stop resuming a session
   !agents         -> list the agents running on this host
+  @name +stream message -> run the session in stream mode: the agent may use tools and asks you to
+                           approve each risky action (reply yes / no / always); !stop cancels
+  !mode name off  -> leave stream mode for a session
   !help           -> list these commands
 """
 import os
@@ -20,13 +23,32 @@ from .outbound import materialize
 from .replay import History
 
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
+STREAM_RE = re.compile(r"^\+stream\b\s*(.*)$", re.S | re.I)
+MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(off|stream)$", re.I)
 
 
 HELP = ("@name message - use (or create) the session called name\n"
         "message - continue the last session you used\n"
         "!sessions - list your sessions\n"
         "!forget name - stop resuming a session\n"
-        "!agents - list the agents on this host")
+        "!agents - list the agents on this host\n"
+        "@name +stream message - let the agent use tools; you approve each action (yes / no / always)\n"
+        "!stop - cancel a running task\n"
+        "!mode name off - leave stream mode")
+
+STREAM_OFF = ("Stream mode is off for this agent. In config.toml add allow_stream = true to this agent's "
+              "[[agent]] section, then restart WhatsClaw.")
+STREAM_NOTICE = ("\n\nHeads-up: agent chats are not end-to-end encrypted, so commands and their output pass through "
+                 "WhatsApp. Don't run anything that prints passwords or keys. Every risky action will ask you first; "
+                 "reply yes / no / always. !stop cancels a task, '!mode {name} off' leaves stream mode.")
+
+
+@dataclass
+class TurnIO:
+    """What a streamed turn needs from the bot: approvals, progress lines and a way to cancel."""
+    decide: object   # (session, tool, input) -> (allowed, message)
+    progress: object  # (tool, input) -> None
+    handle: object = None
 
 
 @dataclass
@@ -36,14 +58,33 @@ class Reply:
 
 
 class Router:
-    def __init__(self, store, backend, workspaces, about=None):
+    def __init__(self, store, backend, workspaces, about=None, stream_enabled=False):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
+        self.stream_enabled = stream_enabled  # the agent has allow_stream = true
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
 
-    def handle(self, text, attachments=()):
+    def _target(self, t):
+        """(session name, message body, +stream flag) for an ordinary message."""
+        m = NAME_RE.match(t)
+        name, body = (m.group(1).lower(), (m.group(2) or "").strip()) if m else (self.store.last, t)
+        sm = STREAM_RE.match(body)
+        return (name, sm.group(1).strip(), True) if sm else (name, body, False)
+
+    def is_streaming(self, name):
+        return bool(self.stream_enabled and getattr(self.backend, "streaming", False) and self.store.is_stream(name))
+
+    def wants_stream(self, text):
+        """True when this message must run as a background stream turn (so approvals can arrive meanwhile)."""
+        t = text.strip()
+        if not t or t.startswith("!"):
+            return False
+        name, body, flag = self._target(t)
+        return flag or self.is_streaming(name)
+
+    def handle(self, text, attachments=(), io=None):
         t = text.strip()
         low = t.lower()
         if low == "!sessions":
@@ -60,19 +101,39 @@ class Router:
             self.store.forget(name)
             History(os.path.join(self.workspace(name), "history.json")).clear()
             return Reply(f"Forgot @{name}. Its history stays on disk, but it won't be resumed.")
-        m = NAME_RE.match(t)
-        if m:
-            name, body = m.group(1).lower(), (m.group(2) or "").strip()
+        mm = MODE_RE.match(t)
+        if mm:
+            name, mode = mm.group(1).lower(), mm.group(2).lower()
+            if mode == "off":
+                self.store.set_stream(name, False)
+                return Reply(f"@{name} is back to normal chat (no tools).")
+            t = f"@{name} +stream"
+        name, body, flag = self._target(t)
+        if flag:
+            if not self.stream_enabled:
+                return Reply(STREAM_OFF)
+            if not getattr(self.backend, "streaming", False):
+                return Reply(f"The {self.backend.name} backend can't ask for approvals yet, so +stream isn't "
+                             "available. Use a claude-cli agent for stream sessions.")
+            first = not self.store.is_stream(name)
+            self.store.set_stream(name, True)
             if not body:
                 self.store.set_last(name)
-                return Reply(f"Switched to @{name}. Your next messages go there.")
+                return Reply(f"Stream mode is on for @{name}." + (STREAM_NOTICE.format(name=name) if first else ""))
+            notice = STREAM_NOTICE.format(name=name) if first else ""
+        elif not body:
+            self.store.set_last(name)
+            return Reply(f"Switched to @{name}. Your next messages go there.")
         else:
-            name, body = self.store.last, t
-        reply = self._ask(name, body, attachments)
-        reply.text = f"[@{name}] " + reply.text
+            notice = ""
+        stream = self.is_streaming(name)
+        if stream and io is None:
+            return Reply("Stream sessions run in the background; please send that again.")
+        reply = self._ask(name, body, attachments, io if stream else None)
+        reply.text = f"[@{name}] " + reply.text + (notice if flag else "")
         return reply
 
-    def _ask(self, name, body, attachments):
+    def _ask(self, name, body, attachments, io=None):
         sess = self.store.get(name)
         if sess and sess["backend"] != self.backend.name:
             return Reply(f"Session @{name} was made with the {sess['backend']} backend but "
@@ -97,8 +158,13 @@ class Router:
         if not self.backend.resumable:  # the backend can't continue a session: replay the saved chat instead
             history = History(os.path.join(work, "history.json"))
             prompt = history.render(prompt)
-        text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
-                                        attachments=moved, workdir=work)
+        if io is not None:
+            text, new_id = self.backend.ask_stream(
+                prompt, sid, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
+                decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=io.progress, handle=io.handle)
+        else:
+            text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
+                                            attachments=moved, workdir=work)
         if history:
             new_id = sid or str(uuid.uuid4())
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply

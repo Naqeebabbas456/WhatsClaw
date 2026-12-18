@@ -37,7 +37,7 @@ KEYRING_SERVICE = "whatsclaw"
 
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
-              "model", "system_prompt", "tools", "stt")
+              "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny")
 INHERITED = ("backend", "model", "system_prompt", "tools", "stt")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
@@ -60,6 +60,10 @@ class AgentConfig:
     system_prompt: str = None
     tools: str = "read"
     stt: bool = True
+    allow_stream: bool = False   # lets "@name +stream" give this agent tools, with owner approval
+    approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
+    allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
+    deny: list = field(default_factory=list)   # text that blocks an action outright
     options: dict = field(default_factory=dict)  # backend-specific keys from the config file
 
 
@@ -153,13 +157,23 @@ def _make_agent(raw, defaults, index):
     if len(sources) != 1:
         raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
                           "(keys are never stored in config.toml itself)")
+    timeout = merged.get("approval_timeout", 600)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 10 <= timeout <= 86400:
+        raise ConfigError(f"agent {name}: approval_timeout must be a whole number of seconds from 10 to 86400")
+    rules = {}
+    for key in ("allow", "deny"):
+        value = merged.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ConfigError(f"agent {name}: {key} must be a list of strings")
+        rules[key] = value
     options = {k: v for k, v in merged.items() if k not in AGENT_KEYS}
     return AgentConfig(
         name=name, backend=str(merged.get("backend", "claude-cli")), account=str(merged.get("account", "")),
         token_env=merged.get("token_env") or None, token_file=merged.get("token_file") or None,
         token_keyring=bool(merged.get("token_keyring")), model=merged.get("model") or None,
         system_prompt=merged.get("system_prompt") or None, tools=tools,
-        stt=bool(merged.get("stt", True)), options=options)
+        stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream", False) is True,
+        approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 
 
 def _warnings(agents):

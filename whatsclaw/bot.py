@@ -5,12 +5,16 @@ import sys
 import threading
 import time
 
+from .approvals import short
+from .backends.base import TurnHandle
 from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
 from .stt import TranscribeError
+from .router import TurnIO
 from .whatsapp import AuthError, PollConflict, iter_messages
 
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
 CONFLICT_WAIT = 30   # seconds to back off when another poller owns this key
+PROGRESS_EVERY = 10  # seconds between progress messages in a stream session (WhatsApp allows 12 sends a minute)
 
 
 def _stderr(message):
@@ -44,15 +48,45 @@ class Typing:
             self._safe_mark()
 
 
+class Progress:
+    """Batches tool-call lines so a busy agent doesn't flood the chat."""
+
+    def __init__(self, send, interval=PROGRESS_EVERY, clock=time.monotonic):
+        self.send, self.interval, self.clock = send, interval, clock
+        self.lines, self.last = [], clock()
+        self._lock = threading.Lock()
+
+    def add(self, tool, tool_input):
+        with self._lock:
+            self.lines.append(short(tool, tool_input))
+            due = self.clock() - self.last >= self.interval
+        if due:
+            self.flush()
+
+    def flush(self):
+        with self._lock:
+            lines, self.lines, self.last = self.lines[-8:], [], self.clock()
+        if lines:
+            try:
+                self.send("\n".join(lines))
+            except Exception:  # noqa: BLE001  (a lost progress line must not stop the task)
+                pass
+
+
 class Bot:
     def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH,
-                 transcriber=None, log=_stderr, limiter=None, stop=None, conflict_wait=CONFLICT_WAIT):
+                 transcriber=None, log=_stderr, limiter=None, stop=None, conflict_wait=CONFLICT_WAIT, gate=None,
+                 progress_every=PROGRESS_EVERY):
         self.client, self.router, self.state, self.staging = client, router, state, staging
         self.transcriber = transcriber
         self.log = log
         self.limiter = limiter or contextlib.nullcontext()  # shared cap on simultaneous AI calls
         self.stop = stop or threading.Event()
         self.conflict_wait = conflict_wait
+        self.gate = gate  # approvals for stream sessions; None when the agent doesn't allow +stream
+        self.progress_every = progress_every
+        self.active = None  # TurnHandle of the running stream turn, if any
+        self._active_lock = threading.Lock()
         self.waiting = {}  # sender -> files received but not yet used in a request
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
 
@@ -133,6 +167,8 @@ class Bot:
                     if not text.strip():
                         need_ack.append(sender)
                         return
+                if self.special(m, sender, text):
+                    return
                 files, self.waiting[sender] = self.waiting.get(sender, []), []
                 with self.limiter:
                     reply = self.router.handle(text, files)
@@ -143,6 +179,9 @@ class Bot:
             self.log(f"handler error: {e!r}")
             self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
             return
+        self.deliver(sender, reply, heard)
+
+    def deliver(self, sender, reply, heard=None):
         if heard:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
@@ -153,3 +192,68 @@ class Bot:
             except Exception as e:  # noqa: BLE001
                 self.log(f"file send failed: {e!r}")
                 self.client.send_text(sender, f"I made {f.name} but could not send it ({type(e).__name__}).")
+
+    def special(self, m, sender, text):
+        """Approval answers, !stop, !pending and stream sessions. True when the message was fully dealt with."""
+        if self.gate is None:
+            return False
+        low = text.strip().lower()
+        answer = self.gate.broker.intercept(text)
+        if answer is not None:
+            if answer:
+                self.client.send_text(sender, answer)
+            return True
+        if low == "!stop":
+            with self._active_lock:
+                handle = self.active
+            if handle is None:
+                self.client.send_text(sender, "Nothing is running.")
+            else:
+                handle.cancel()
+                self.gate.broker.cancel()
+                self.client.send_text(sender, "Stopping the running task.")
+            return True
+        if low == "!pending":
+            req = self.gate.broker.pending
+            self.client.send_text(sender, f"Waiting for you: #{req.number} [@{req.session}] {req.summary[:300]}\n"
+                                          "Reply yes / no / always." if req else "No approval is waiting.")
+            return True
+        if self.router.wants_stream(text):
+            with self._active_lock:
+                if self.active is not None:
+                    self.client.send_text(sender, "A task is still running. Wait for it, or send !stop.")
+                    return True
+                self.active = handle = TurnHandle()
+            files, self.waiting[sender] = self.waiting.get(sender, []), []
+            threading.Thread(target=self.stream_turn, args=(m["id"], sender, text, files, handle), daemon=True).start()
+            return True
+        return False
+
+    def stream_turn(self, message_id, sender, text, files, handle):
+        """One stream turn, in its own thread so the poll loop keeps running and can deliver yes/no answers."""
+        progress = Progress(lambda t: self.client.send_text(sender, t), self.progress_every)
+        self.gate.notify = lambda t: self.client.send_text(sender, t)
+
+        def decide(session, tool, tool_input):
+            progress.flush()  # show what happened so far before asking about the next step
+            return self.gate.decide(session, tool, tool_input)
+
+        io = TurnIO(decide=decide, progress=progress.add, handle=handle)
+        try:
+            with Typing(self.client, message_id, self.typing_every, self.log):
+                reply = self.router.handle(text, files, io=io)
+        except Exception as e:  # noqa: BLE001
+            if handle.cancelled:
+                self.client.send_text(sender, "Task stopped.")
+            else:
+                self.log(f"stream turn error: {e!r}")
+                self.client.send_text(sender, f"Sorry, the task hit an error ({type(e).__name__}: {str(e)[:200]}). "
+                                               "Send your message again or !stop.")
+            return
+        finally:
+            with self._active_lock:
+                self.active = None
+        try:
+            self.deliver(sender, reply)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"could not deliver stream reply: {e!r}")

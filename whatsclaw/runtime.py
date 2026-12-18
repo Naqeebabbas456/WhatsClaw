@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 
+from .approvals import Audit, Broker, Gatekeeper, Policy
 from .backends import make_backend
 from .bot import Bot
 from .config import agent_dir, resolve_token
@@ -49,7 +50,14 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")
-    router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about)
+    gate = None
+    if agent.allow_stream:
+        if not getattr(backend, "streaming", False) and warn:
+            warn(f"allow_stream is set but the {backend.name} backend can't ask for approvals; +stream will be refused.")
+        gate = Gatekeeper(Policy(agent.allow, agent.deny), Broker(timeout=agent.approval_timeout),
+                          Audit(os.path.join(data, "audit.log")))
+    router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about,
+                    stream_enabled=agent.allow_stream)
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
-               transcriber=transcriber if agent.stt else None, **bot_options)
+               transcriber=transcriber if agent.stt else None, gate=gate, **bot_options)
