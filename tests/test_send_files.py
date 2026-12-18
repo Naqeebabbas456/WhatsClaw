@@ -139,6 +139,91 @@ class RouterSendTests(Tmp):
         self.assertEqual(self.audit, [])
 
 
+class ReplyBackend(FakeBackend):
+    """Answers every message with a fixed reply, and keeps the prompt it was given."""
+    resumable = True
+
+    def __init__(self, reply):
+        super().__init__()
+        self.reply, self.prompts = reply, []
+
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, **kw):
+        self.prompts.append(text)
+        return self.reply, session_id or "sid-1"
+
+
+class AgentSendTests(Tmp):
+    def router(self, reply, allowed=True):
+        self.audit = []
+        self.backend = ReplyBackend(reply)
+        return Router(SessionStore(os.path.join(self.d, "s.json")), self.backend, os.path.join(self.d, "ws"),
+                      agent_name="dev", send_allowed=lambda: allowed,
+                      send_audit=lambda s, a, o: self.audit.append((s, a, o)),
+                      protected=[os.path.join(self.d, ".wc")])
+
+    def test_the_agent_can_send_a_computer_file_when_it_is_turned_on(self):
+        p = self.make("Desktop/bd cv/CV (updated email).pdf", b"%PDF-1.4")
+        r = self.router(f'Here it is.\n<send file="{p}"/>')
+        reply = r.handle("send me my cv")
+        self.assertEqual([(f.path, f.name) for f in reply.files], [(p, "CV (updated email).pdf")])
+        self.assertEqual(reply.text, "[@main] Here it is.")
+        self.assertEqual(self.audit[0][2], "sent (asked for by the agent)")
+        self.assertTrue(os.path.isfile(p))
+
+    def test_it_is_refused_when_turned_off_and_the_reply_says_how_to_enable(self):
+        p = self.make("Desktop/CV.pdf")
+        reply = self.router(f'<send file="{p}"/>', allowed=False).handle("send me my cv")
+        self.assertEqual(reply.files, [])
+        self.assertIn("whatsclaw allow-send dev", reply.text)
+        self.assertEqual(self.audit, [])
+
+    def test_secrets_are_refused_even_when_turned_on(self):
+        p = self.make(".ssh/id_rsa", b"KEY")
+        reply = self.router(f'<send file="{p}"/>').handle("send my key")
+        self.assertEqual(reply.files, [])
+        self.assertIn("won't send", reply.text)
+        self.assertTrue(self.audit[0][2].startswith("refused"))
+
+    def test_the_outbox_still_works_without_the_switch(self):
+        r = self.router('<send file="outbox/a.txt"/>', allowed=False)
+        out = os.path.join(r.workspace("main"), "outbox")
+        os.makedirs(out)
+        with open(os.path.join(out, "a.txt"), "w") as f:
+            f.write("hi")
+        self.assertEqual([f.name for f in r.handle("go").files], ["a.txt"])
+
+    def test_a_full_path_into_the_outbox_is_not_treated_as_outside(self):
+        r = self.router("")
+        out = os.path.join(r.workspace("main"), "outbox")
+        os.makedirs(out)
+        inside = os.path.join(out, "b.txt")
+        with open(inside, "w") as f:
+            f.write("x")
+        r.backend.reply = f'<send file="{inside}"/>'
+        self.assertEqual([f.name for f in r.handle("go").files], ["b.txt"])
+        self.assertEqual(self.audit, [])  # no computer-file send happened
+
+    def test_the_note_is_added_every_turn_only_when_turned_on(self):
+        on = self.router("ok")
+        on.handle("hello")
+        self.assertIn("turned ON", on.backend.prompts[0])
+        off = self.router("ok", allowed=False)
+        off.handle("hello")
+        self.assertNotIn("turned ON", off.backend.prompts[0])
+
+    def test_the_example_path_echoed_back_is_not_a_request(self):
+        reply = self.router('Use <send file="/full/path/to/file"/> to send.').handle("how do I send a file?")
+        self.assertEqual(reply.files, [])
+        self.assertNotIn("could not send", reply.text)
+        self.assertEqual(self.audit, [])
+
+    def test_a_missing_file_is_explained(self):
+        reply = self.router(f'<send file="{os.path.join(self.d, "nope.pdf")}"/>').handle("send it")
+        self.assertEqual(reply.files, [])
+        self.assertIn("could not send nope.pdf", reply.text)
+        self.assertIn("can't find", reply.text)
+
+
 class BotSendTests(Tmp):
     def test_the_original_file_is_still_there_after_sending(self):
         p = self.make("Desktop/cv.pdf", b"%PDF-1.4")

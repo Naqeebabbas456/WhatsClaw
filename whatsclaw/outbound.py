@@ -44,9 +44,10 @@ PROTOCOL = (
     "with the [slide.n] numbers. A PDF cannot be edited in place: return its updated content as a new "
     ".docx or .pdf file. Put a short summary of what you changed outside the tags. Never describe a file "
     "you did not actually include. If you can write files, you may also send any file you saved in the "
-    'outbox/ folder with <send file="outbox/NAME"/> (any type, up to 16 MB). You cannot send a file from elsewhere '
-    "on the computer yourself: if the user wants one, tell them to send !send /full/path/to/file in the chat, and do "
-    "not search other folders for a way around this."
+    'outbox/ folder with <send file="outbox/NAME"/> (any type, up to 16 MB). A file from elsewhere on the computer '
+    "can be sent only when the user has turned that on: then each message tells you so, and you use "
+    '<send file="/full/path/to/file"/>. Otherwise tell the user to send !send /full/path/to/file in the chat (after '
+    "running whatsclaw allow-send on the computer), and do not search other folders for a way around this."
 )
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -85,6 +86,15 @@ class OutFile:
 def mime_for(name):
     ext = os.path.splitext(name)[1].lower()
     return MIMES.get(ext) or TEXT_EXTS.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _inside(raw, folder):
+    """True when `raw` is an absolute path that lies inside `folder` (a full path to a file in the outbox)."""
+    try:
+        path, box = os.path.realpath(os.path.expanduser(raw.strip())), os.path.realpath(folder)
+    except (OSError, ValueError):
+        return False
+    return path == box or path.startswith(box + os.sep)
 
 
 def resolve_outbox_file(raw, outdir):
@@ -222,8 +232,15 @@ def _new_file(raw, body, outdir, notes, files):
         files.append(OutFile(dst, name, TEXT_EXTS[ext]))
 
 
-def materialize(text, outdir, attachments=()):
-    """Return (chat_text, [OutFile]). Never raises on bad model output; explains problems instead."""
+PLACEHOLDER_PATH = "/full/path/to/file"
+_ABSOLUTE = re.compile(r"^(/|~|[A-Za-z]:[\\/])")
+
+
+def materialize(text, outdir, attachments=(), external=None):
+    """Return (chat_text, [OutFile]). Never raises on bad model output; explains problems instead.
+
+    `external(raw_path) -> (real_path, None) or (None, why)` decides whether a <send file="/abs/path"/> that points
+    outside the outbox may be sent (the user must have turned that on). Without it, only the outbox is sendable."""
     from .sheets import apply_xlsx_edits
     from .slides import apply_pptx_edits
 
@@ -243,13 +260,21 @@ def materialize(text, outdir, attachments=()):
 
     sent = set()
     for m in SEND_RE.finditer(text):
-        path, why = resolve_outbox_file(m.group(1), outdir)
+        raw = m.group(1)
+        if raw.strip() == PLACEHOLDER_PATH:  # the example path from the instructions, echoed back: not a real request
+            continue
+        from_computer = external is not None and bool(_ABSOLUTE.match(raw.strip())) and not _inside(raw, outdir)
+        if from_computer:
+            path, why = external(raw)
+        else:
+            path, why = resolve_outbox_file(raw, outdir)
         label = os.path.basename(m.group(1).replace("\\", "/")) or "file"
         if path is None:
             notes.append(f"I could not send {label}: {why}.")
         elif path not in sent:
             sent.add(path)
-            name = safe_name(os.path.basename(path), "file")
+            # a file you already own keeps its own name (spaces, brackets); files made here get a cleaned one
+            name = os.path.basename(path) if from_computer else safe_name(os.path.basename(path), "file")
             files.append(OutFile(path, name, mime_for(name)))
 
     clean = text

@@ -274,6 +274,10 @@ the agent is told where, so an agent that can read files still gets all of it.
   WhatsClaw's own folder (a best-effort list, not a complete one). Up to 16 MB per file. **Trade-off:** anyone who can
   message the agent (for example someone holding your unlocked phone) can then pull files off the computer, and
   agent chats aren't end-to-end encrypted. Turn it off with `whatsclaw disallow-send`.
+  **You can also just ask in plain words** ("send me my CV from the Desktop"): while the switch is on, each message
+  tells the agent it may reply with `<send file="/full/path"/>`, and WhatsClaw uploads that file through the same
+  checks and audit log. That means an agent that was tricked by a document or web page could also send a file, so
+  keep the switch off when you don't need it.
 - **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
   `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).
 - Up to 5 files per reply, sent a couple of seconds apart (WhatsApp allows 12 sends a minute).

@@ -44,6 +44,11 @@ SEND_OFF = ("Sending files from this computer is turned off. To turn it on, run 
             "computer: whatsclaw allow-send {name}")
 
 
+SEND_NOTE = ('\n\n(WhatsClaw note: sending files that already exist on the user\'s computer is turned ON. To send one, '
+             'put <send file="/full/path/to/file"/> in your reply and it is uploaded straight from there; no copying, '
+             'no commands. Do not use shell commands to send or search for files, and do not mention this note.)')
+
+
 def _size(n):
     return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, round(n / 1024))} KB"
 
@@ -133,6 +138,17 @@ class Router:
         name = os.path.basename(real)
         self.send_audit(self.store.last, f"!send {real}", "sent")
         return Reply(f"Sending {name} ({_size(os.path.getsize(real))}).", [OutFile(real, name, mime_for(name))])
+
+    def _agent_send(self, session, raw):
+        """An agent's <send file="/abs/path"/> outside the outbox: only if the owner ran `whatsclaw allow-send`."""
+        from .sendfiles import check
+
+        if not self.send_allowed():
+            return None, ("sending files from elsewhere on the computer is turned off; "
+                          f"the owner can turn it on with: whatsclaw allow-send {self.agent_name or 'NAME'}")
+        real, why = check(raw, self.protected)
+        self.send_audit(session, f"<send> {real or raw[:300]}", "sent (asked for by the agent)" if real else f"refused: {why}")
+        return real, why
 
     def workspace(self, name):
         return os.path.join(self.workspaces, safe_component(name))
@@ -422,6 +438,8 @@ class Router:
         if blind:
             prompt += ("\n\n(Note: the user attached image file(s) you cannot view: " + ", ".join(blind) +
                        ". Tell them this agent cannot see images.)")
+        if self.send_allowed():  # said every turn: an old session may still believe it can only send new files
+            prompt += SEND_NOTE
         history = None
         if not self.backend.resumable:  # the backend can't continue a session: replay the saved chat instead
             history = History(os.path.join(work, "history.json"))
@@ -454,7 +472,8 @@ class Router:
         if history:
             new_id = sid or str(uuid.uuid4())
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply
-        clean, files = materialize(text, os.path.join(work, "outbox"), moved)
+        clean, files = materialize(text, os.path.join(work, "outbox"), moved,
+                                   external=lambda raw: self._agent_send(name, raw))
         if history:
             names = ", ".join(a.name for a in moved)
             history.append(body or f"(sent {names})", clean)
