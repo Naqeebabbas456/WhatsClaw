@@ -282,6 +282,28 @@ def cmd_remove(args, home, input_fn=input, out=print, env=os.environ):
 # ---------------------------------------------------------------------------
 # doctor
 # ---------------------------------------------------------------------------
+def _files_status(show, out):
+    """Which file readers and converters this computer has."""
+    from . import ocr, office
+
+    out("\nFiles")
+    for module, label in (("openpyxl", "Excel (XLSX)"), ("pptx", "PowerPoint (PPTX)"), ("docx", "Word (DOCX)"),
+                          ("pypdf", "PDF")):
+        if importlib.util.find_spec(module):
+            show("ok", f"{label}: supported")
+        else:
+            show("fail", f"{label}: the '{module}' package is missing; run pip install -e .")
+    soffice = office.find_soffice()
+    if soffice:
+        show("ok", f"LibreOffice found ({soffice}): old DOC/XLS/PPT can be read and PDFs can be made")
+    else:
+        show("warn", "LibreOffice not found: old DOC/XLS/PPT can't be read, and PDF replies become DOCX files")
+    if ocr.available():
+        show("ok", "OCR available: scanned PDFs can be read")
+    else:
+        show("warn", "OCR not available (install tesseract and poppler): scanned PDFs can't be read")
+
+
 def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient):
     failures = 0
 
@@ -341,6 +363,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
                 show("fail", "WhatsApp rejected the key (revoked or rotated?). Copy a new one from Chat info > API key")
             except requests.RequestException as e:
                 show("warn", f"could not reach WhatsApp ({type(e).__name__})")
+    _files_status(show, out)
     out("\n" + ("Problems found: fix the [FAIL] lines above." if failures else "Everything looks fine.")
         + ("" if args.online else "  (Add --online to also test the keys against WhatsApp.)"))
     return 1 if failures else 0

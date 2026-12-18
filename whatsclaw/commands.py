@@ -12,6 +12,7 @@ CHAT = [
     ("Sessions", "!sessions", "list your sessions and the current one"),
     ("Sessions", "!forget name", "stop resuming a session (its history stays on disk)"),
     ("Files and voice", "photo / file / voice note", "send it with a caption saying what to do (or send it first, then say)"),
+    ("Files and voice", "PDF, Word, Excel, PowerPoint...", "I read them; ask for changes and I send back an edited copy"),
     ("Modes: what the agent may do", "+chat", "no tools, plain chat (every new session starts here)"),
     ("Modes: what the agent may do", "+default / +ask / +stream", "approval mode: every risky action asks you first"),
     ("Modes: what the agent may do", "+plan", "only explore and write a plan; reply yes to carry it out"),
@@ -91,3 +92,33 @@ def backends_help(available=None, indent="  ", column=16):
         if name not in BACKENDS:
             lines.append(f"{indent}{name:<{column}}an installed plugin backend")
     return "\n".join(lines)
+
+
+FILES_READ = [
+    ("PDF", "text is read; a scan is read with OCR if installed; a password-protected PDF is refused"),
+    ("Word (DOCX), OpenDocument (ODT)", "read; DOCX can be edited and sent back with its layout kept"),
+    ("Excel (XLSX), OpenDocument (ODS), CSV, TSV", "read as rows and columns; XLSX can be edited and sent back"),
+    ("PowerPoint (PPTX), OpenDocument (ODP)", "read slide by slide; PPTX can be edited and sent back"),
+    ("RTF, HTML, EPUB, e-mail (EML), plain text, code, JSON, XML", "read as text"),
+    ("ZIP", "the file list is shown and its text files are read; nothing is unpacked or run"),
+    ("Old DOC, XLS, PPT", "read only if LibreOffice is installed on this computer"),
+    ("Images (JPG, PNG, WebP)", "looked at by agents that can see images"),
+    ("Voice notes", "turned into text on this computer (needs the voice extra)"),
+    ("Anything else", "saved and described to the agent, with a clear message that it could not be read"),
+]
+FILES_WRITE = [
+    ("DOCX, XLSX, PPTX", "new files, or an edited copy of one you sent"),
+    ("PDF", "made through LibreOffice if installed; otherwise you get an editable DOCX"),
+    ("MD, TXT, CSV, JSON, XML, HTML", "sent as written"),
+    ("Any file the agent saved", "up to 16 MB, when it can write files (approval and auto modes)"),
+]
+
+
+def files_help(indent="  "):
+    """What WhatsClaw can read and send back, for `whatsclaw help files`."""
+    def block(rows):
+        return "\n".join(f"{indent}{kind}: {what}" for kind, what in rows)
+
+    return ("Files you can send me:\n" + block(FILES_READ) + "\n\nFiles I can send back:\n" + block(FILES_WRITE) +
+            "\n\nLimits: 16 MB per file, up to 5 files per reply. Old files are deleted after 30 days "
+            "(keep_files_days in config.toml; 0 keeps them).")

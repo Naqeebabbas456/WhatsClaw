@@ -10,6 +10,7 @@ from .backends import make_backend
 from .bot import Bot
 from .config import agent_dir, config_path, effective_model, load_config, resolve_token
 from .prompt import build_system
+from .retention import purge
 from .router import Router
 from .sessions import SessionStore
 from .settings import AgentSettings
@@ -111,4 +112,5 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),
+               housekeeping=lambda: purge(workspaces, agent.keep_files_days),
                **bot_options)

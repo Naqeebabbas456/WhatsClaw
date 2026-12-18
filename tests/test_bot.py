@@ -112,7 +112,7 @@ class BotTest(unittest.TestCase):
     def test_unsupported_types_get_help_and_reactions_are_ignored(self):
         self.bot().process(upd(msg("a", "", typ="video", id="x"), msg("b", "", typ="reaction", message_id="z", emoji="x")))
         self.assertEqual(len(self.client.sent), 1)
-        self.assertIn("Video and stickers", self.client.sent[0][1])
+        self.assertIn("Video, stickers", self.client.sent[0][1])
 
     def test_files_in_a_reply_are_sent_after_the_text(self):
         from whatsclaw.outbound import OutFile

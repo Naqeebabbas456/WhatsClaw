@@ -11,8 +11,8 @@ AUDIO_MIMES = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", 
                "audio/aac": ".aac", "audio/amr": ".amr"}
 IMAGE_MIMES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 SUPPORTED_KINDS = ("image", "document", "audio")
-UNSUPPORTED_HELP = ("I can read text, voice notes, images (JPG/PNG/WebP) and documents "
-                    "(PDF, DOCX, TXT, MD, CSV...). Video and stickers aren't supported yet.")
+UNSUPPORTED_HELP = ("I can read text, voice notes, images (JPG/PNG/WebP) and files: PDF, Word, Excel, PowerPoint, "
+                    "OpenDocument, RTF, HTML, EPUB, ZIP, text and code. Video, stickers and locations aren't supported yet.")
 
 
 @dataclass

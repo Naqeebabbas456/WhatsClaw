@@ -15,8 +15,9 @@ its own backend, its own sessions and its own files.
   a Claude agent for writing, a Codex agent for code). One agent failing never stops the others.
 - **Named, persistent sessions.** `@work plan my week` resumes (or creates) the `work` session.
   A message without `@name` continues the most recently used session.
-- **Images and documents in, edited documents out.** Send a CV as DOCX with "rewrite my summary"
-  and get `cv-updated.docx` back with your layout kept. PDFs come back as an editable `.docx`.
+- **Send almost any file, get edited files back.** PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, EPUB, ZIP,
+  text and code are read; ask for changes and DOCX, XLSX and PPTX files come back edited with their layout kept
+  (a CV with "rewrite my summary" returns `cv-updated.docx`). See [Files](#files-what-you-can-send-and-what-you-get-back).
 - **Voice notes**, transcribed on your own machine with
   [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (no API key; the audio is deleted afterwards).
 - **Permission modes: run commands from WhatsApp, your way.** `@dev +default fix the failing test` asks you before
@@ -193,6 +194,54 @@ How it stays safe:
 
 Windows is untested.
 
+## Files: what you can send and what you get back
+
+Send a file in WhatsApp with a caption saying what to do (`@cv rewrite my summary`), or send it first and say it
+next. WhatsClaw works out what the file **really is from its content**, so a renamed file or one with no extension
+still works. `whatsclaw help files` prints this table in the terminal.
+
+| You send | What happens |
+|---|---|
+| PDF | Text is read. A **scanned** PDF is read with OCR if `tesseract` and `pdftoppm` are installed (`WHATSCLAW_OCR_LANG`, default `eng`, picks the language); otherwise you are told it looks like a scan. Password-protected PDFs are refused with a clear message. |
+| Word (DOCX), OpenDocument text (ODT) | Read. DOCX can be edited and returned with its layout kept. |
+| Excel (XLSX), OpenDocument sheet (ODS), CSV, TSV | Read as rows `r1, r2...` with columns `A, B, C...`; hidden sheets are marked; a formula that was never calculated is shown as the formula. XLSX can be edited and returned. |
+| PowerPoint (PPTX), OpenDocument slides (ODP) | Read slide by slide, with speaker notes. PPTX can be edited and returned. |
+| RTF, HTML, EPUB, e-mail (EML), text, code, JSON, XML | Read as text (scripts and styles in HTML are dropped). |
+| ZIP | The file list is shown and the text files inside are read. **Nothing is unpacked to disk or run**; zip bombs, too many entries, unsafe names and password-protected archives are refused. |
+| Old DOC, XLS, PPT | Read if [LibreOffice](https://www.libreoffice.org/) is installed (WhatsClaw finds `soffice` on the PATH, in the macOS app, or in Program Files). Otherwise you are asked to send DOCX, XLSX, PPTX or PDF. |
+| Images (JPG, PNG, WebP) | Looked at by agents that can see images. |
+| Anything else | Saved, and the agent is told the name and where it is, so it never silently disappears. |
+
+A document longer than 60,000 characters is cut in the prompt, but its **full text is saved next to the file** and
+the agent is told where, so an agent that can read files still gets all of it.
+
+**Editing and creating.** The agent edits a file you sent by cell, paragraph or slide number and WhatsClaw returns
+`name-updated.docx`, `.xlsx` or `.pptx`:
+- DOCX: `replace`, `insert_after`, `delete` on `[n]` paragraphs, formatting of the first run is kept.
+- XLSX: `set`, `formula`, `append_row`, `add_sheet`, `delete_row`. Saving with openpyxl drops **charts, images, pivot
+  tables and macros**; the reply says so when the original had them. `delete_row` does not rewrite formulas that
+  pointed at the moved rows.
+- PPTX: `replace`, `add_slide`, `delete_slide`; the first run's formatting of each paragraph is kept.
+- New `.docx`, `.pdf`, `.xlsx`, `.pptx` files are built from Markdown (tables or CSV for sheets, `## Slide title` and
+  `- bullets` for slides). A `.pdf` is made by converting a DOCX with LibreOffice; without it you get the DOCX and a
+  note saying why. A PDF you send cannot be edited in place; you get the updated content as a new DOCX or PDF.
+- **Any file the agent saved** in its `outbox/` folder (it needs a mode that can write files) is sent with
+  `<send file="outbox/NAME"/>`: up to 16 MB, the file must really be inside `outbox/` (symlinks and `../` are refused).
+- Up to 5 files per reply, sent a couple of seconds apart (WhatsApp allows 12 sends a minute).
+
+**Safety.** Files are only read, never run: macros, scripts and links are text. Text that starts with `=`, `+`, `-`
+or `@` is stored as text in generated XLSX and CSV files, so a cell cannot become a live formula when somebody opens
+it (a formula needs an explicit `formula` edit). A document can still contain text that tries to instruct the agent,
+so do not send files from people you do not trust to a `+auto` or `+danger` session.
+
+**Clean-up.** Files you send and files made for you are deleted after `keep_files_days` (default 30; `0` keeps them
+forever), checked every few hours. Set it for everyone under `[defaults]` or per agent:
+```toml
+[defaults]
+keep_files_days = 14
+```
+`whatsclaw doctor` shows which readers and converters this computer has.
+
 ## Models: sonnet by default, switchable per session
 Claude agents (`claude-cli` and `anthropic-api`) use **sonnet** unless you change it. Two ways to change it:
 
@@ -347,7 +396,7 @@ variables are no longer read.
 - Hold the mic in the `coder` agent's chat: "refactor the parser, explain what you'd change".
 
 Limits: images up to 5 MB and documents up to 16 MB (WhatsApp's limits). Not supported yet: video, stickers,
-XLSX/PPTX, PDF output, DOCX comments/tracked changes; hyperlinks inside edited paragraphs become plain text.
+DOCX comments/tracked changes; hyperlinks inside edited paragraphs become plain text; editing a PDF in place.
 
 ## Tests
 ```
@@ -365,7 +414,8 @@ test suite; try with a spare agent first.
 - **Codex:** it cannot disable its shell tool. It runs in a read-only sandbox but may still read files your user account
   can read. Use it only with your own account.
 - Documents you send are treated as data, but a malicious document could still try to steer an agent. Don't send
-  files from people you don't trust.
+  files from people you don't trust. Files are stored in `~/.whatsclaw/agents/<agent>/workspaces/` until
+  `keep_files_days` removes them.
 
 ## Claude subscription note
 `claude-cli` runs the unmodified `claude` CLI signed in as you, for personal use.

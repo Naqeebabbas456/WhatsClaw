@@ -5,11 +5,11 @@ import sys
 
 from . import __version__, manage
 from .backends import available
-from .commands import backends_help, chat_help, modes_help
+from .commands import backends_help, chat_help, files_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
 from .supervisor import Supervisor
 
-TOPICS = ("chat", "agents", "modes")
+TOPICS = ("chat", "agents", "modes", "files")
 
 
 def cmd_run(args, home):
@@ -58,6 +58,8 @@ def epilog(home):
         "  3. whatsclaw run      start it, then message your agent in WhatsApp",
         agents_section(),
         modes_section(),
+        "Files (whatsclaw help files for the full list):\n  Send PDF, Word, Excel, PowerPoint, images, voice notes and more;\n"
+        "  ask for changes and the edited file comes back to you in WhatsApp.",
         chat_section(),
         _config_hint(home),
     ])
@@ -70,6 +72,8 @@ def cmd_help(args, home):
         print(agents_section())
     elif args.topic == "modes":
         print(modes_section())
+    elif args.topic == "files":
+        print(files_help())
     else:
         build_parser(home).print_help()
     return 0
@@ -147,8 +151,8 @@ def build_parser(home=None):
     undang.add_argument("name", nargs="?", metavar="NAME", help="the agent (optional when you have only one)")
     undang.set_defaults(func=lambda args, home: manage.cmd_disallow_dangerous(args, home))
 
-    hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents or modes")
-    hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes")
+    hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
+    hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")
     hlp.set_defaults(func=cmd_help)
     return parser
 

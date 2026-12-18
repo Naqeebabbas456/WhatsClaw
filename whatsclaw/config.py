@@ -40,11 +40,11 @@ KEYRING_SERVICE = "whatsclaw"
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
-              "allow_auto", "allow_dangerous", "turn_timeout", "danger_minutes", "models")
-INHERITED = ("backend", "model", "system_prompt", "tools", "stt")
+              "allow_auto", "allow_dangerous", "turn_timeout", "danger_minutes", "models", "keep_files_days")
+INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
-            "max_parallel": 3, "backend": "claude-cli", "tools": "read"}
+            "max_parallel": 3, "backend": "claude-cli", "tools": "read", "keep_files_days": 30}
 
 
 class ConfigError(ValueError):
@@ -68,6 +68,7 @@ class AgentConfig:
     allow_dangerous: object = None  # written by `whatsclaw allow-dangerous`; the real unlock is a signed record
     turn_timeout: int = 900      # seconds an auto or dangerous task may run before it is stopped
     danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
+    keep_files_days: int = 30    # files you send (and files made for you) are deleted after this many days; 0 keeps them
     models: list = field(default_factory=list)  # model names a chat may pick with +model (empty: the Claude aliases)
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
@@ -173,7 +174,8 @@ def _make_agent(raw, defaults, index):
         if merged.get(key) is not None and not isinstance(merged[key], bool):
             raise ConfigError(f"agent {name}: {key} must be true or false")
     limits = {}
-    for key, default, low, high in (("turn_timeout", 900, 30, 86400), ("danger_minutes", 30, 1, 1440)):
+    for key, default, low, high in (("turn_timeout", 900, 30, 86400), ("danger_minutes", 30, 1, 1440),
+                                    ("keep_files_days", 30, 0, 3650)):
         value = merged.get(key, default)
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise ConfigError(f"agent {name}: {key} must be a whole number from {low} to {high}")
@@ -199,7 +201,7 @@ def _make_agent(raw, defaults, index):
         system_prompt=merged.get("system_prompt") or None, tools=tools,
         stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
         allow_dangerous=merged.get("allow_dangerous"), turn_timeout=limits["turn_timeout"],
-        danger_minutes=limits["danger_minutes"], models=list(listed),
+        danger_minutes=limits["danger_minutes"], keep_files_days=limits["keep_files_days"], models=list(listed),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 
 
