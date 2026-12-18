@@ -40,7 +40,7 @@ HARD_DENY = [re.compile(p, re.I) for p in (
 _FILES = (r"(?:config\.toml(?:\.bak)?|guard\.key|keys(?![\w.-])|(?:agents/[^/\s'\"`]+/)?"
           r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock))")
 GUARDED = [re.compile(p) for p in (
-    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|doctor|run|list|help)\b",
+    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|doctor|run|list|help|model)\b",
     r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"guard\.key",
     r"\.whatsclaw/" + _FILES, r"\.whatsclaw/?(?=$|[\s;&|\"'`)])",
 )]

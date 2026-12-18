@@ -39,7 +39,10 @@ def chat_section():
 
 def agents_section():
     return ("Agent types (whatsclaw add --backend NAME):\n" + backends_help(available()) +
-            "\n\nExamples:\n  whatsclaw add\n  whatsclaw add --name coder --backend codex-cli --account work")
+            "\n\nExamples:\n  whatsclaw add\n  whatsclaw add --name coder --backend codex-cli --account work"
+            "\n\nModels: Claude agents use sonnet unless you change it. Set the default for every session with\n"
+            "  whatsclaw model opus            (or one agent: whatsclaw model opus --agent work)\n"
+            "and let a chat pick per session with +model NAME in WhatsApp.")
 
 
 def modes_section():
@@ -119,6 +122,16 @@ def build_parser(home=None):
     doc.add_argument("names", nargs="*", metavar="NAME", help="agents to check (default: all)")
     doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
     doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
+
+    mdl = sub.add_parser("model", formatter_class=raw, help="show or set the default model for every session",
+                         description="Show the default model, or set it. With no --agent it applies to every Claude\n"
+                                     "agent that has no model of its own. A running WhatsClaw picks it up on the next\n"
+                                     "message. Sessions that chose their own with +model keep it, unless --all-sessions.",
+                         epilog="Examples:\n  whatsclaw model\n  whatsclaw model sonnet\n  whatsclaw model opus --agent work")
+    mdl.add_argument("model", nargs="?", metavar="MODEL", help="haiku, sonnet, opus, fable or a full name (default: sonnet)")
+    mdl.add_argument("--agent", metavar="NAME", help="set it for this agent only")
+    mdl.add_argument("--all-sessions", action="store_true", help="also reset sessions that chose their own model")
+    mdl.set_defaults(func=lambda args, home: manage.cmd_model(args, home))
 
     dang = sub.add_parser("allow-dangerous", formatter_class=raw,
                           help="allow dangerous mode for an agent (you must run this yourself, in a terminal)",

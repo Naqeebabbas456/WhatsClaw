@@ -28,6 +28,13 @@ CHAT = [
     ("Approvals: answer when the agent asks", "y3 / n3 / a3", "the same three answers, naming request number 3"),
     ("Approvals: answer when the agent asks", "!pending", "show the request waiting for your answer"),
     ("Approvals: answer when the agent asks", "!stop", "cancel the running task"),
+    ("Models: pick the model for a session", "+model NAME", "use haiku, sonnet, opus or fable for this session (sonnet is the default)"),
+    ("Models: pick the model for a session", "@name +model NAME message", "the same for the session called name, and send a message"),
+    ("Models: pick the model for a session", "+model default", "go back to the default model"),
+    ("Models: pick the model for a session", "+effort LEVEL", "how hard it thinks: low, medium, high, xhigh or max (claude-cli only)"),
+    ("Models: pick the model for a session", "!model", "show this session's model and effort"),
+    ("Models: pick the model for a session", "!model name MODEL", "set another session's model"),
+    ("Models: pick the model for a session", "!models", "list the models you can pick and the default"),
     ("Info", "!agents", "list the agents running on this computer"),
     ("Info", "!help", "show this list"),
 ]

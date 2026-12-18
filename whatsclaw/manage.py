@@ -13,6 +13,7 @@ import requests
 
 from . import config as C
 from . import guard
+from . import models as M
 from .backends import available, make_backend
 from .locks import AgentLock, is_running
 from .sessions import SessionStore
@@ -322,6 +323,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
             show("fail", f"{a.backend}: {e}")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        show("ok", f"default model: {C.effective_model(a, cfg.defaults) or 'the CLI default'}")
         _dangerous_status(a, home, show)
         if a.stt:
             if importlib.util.find_spec("faster_whisper"):
@@ -440,3 +442,58 @@ def cmd_disallow_dangerous(args, home, out=print, env=os.environ):
     out(f"Dangerous mode is locked again for agent {agent.name!r}. Sessions in it fall back to approval mode "
         "on their next message.")
     return 0
+
+
+def _model_source(agent, defaults):
+    if agent.model:
+        return "this agent's model setting"
+    if M.is_claude(agent.backend):
+        return "[defaults] claude_model" if defaults.get("claude_model") else "built-in default"
+    return "the CLI's own default"
+
+
+def cmd_model(args, home, out=print, env=os.environ):
+    """Show or set the default model: for every Claude agent, or for one agent with --agent."""
+    cfg = C.load_config(home, env)
+    agent = None
+    if args.agent:
+        if args.agent.lower() not in [a.name for a in cfg.agents]:
+            out(f"There is no agent called {args.agent!r}. Your agents: {', '.join(a.name for a in cfg.agents)}")
+            return 1
+        agent = cfg.agent(args.agent.lower())
+    if not args.model:
+        out("Default model (a session that picked its own with +model keeps it):\n")
+        out(f"  {'agent':<14}{'backend':<16}{'default':<20}from")
+        for a in cfg.agents:
+            store = SessionStore(os.path.join(C.agent_dir(home, a.name), "sessions.json"))
+            chosen = len(store.chosen_models())
+            out(f"  {a.name:<14}{a.backend:<16}{(C.effective_model(a, cfg.defaults) or '-'):<20}{_model_source(a, cfg.defaults)}"
+                + (f"  ({chosen} session(s) picked their own)" if chosen else ""))
+        out("\nChange it:  whatsclaw model sonnet            every Claude agent\n"
+            "            whatsclaw model opus --agent work   just that agent\n"
+            "Models: " + ", ".join(M.ALIASES) + " or a full name like claude-sonnet-5-5.")
+        return 0
+    backend = agent.backend if agent else "claude-cli"
+    name, problem = M.check_terminal(backend, args.model)
+    if problem:
+        out(problem)
+        return 1
+    try:
+        if agent:
+            C.set_agent_key(home, agent.name, "model", name)
+        else:
+            C.set_defaults_key(home, "claude_model", name)
+    except C.ConfigError as e:
+        out(str(e))
+        return 1
+    targets = [agent] if agent else [a for a in cfg.agents if M.is_claude(a.backend)]
+    cleared = 0
+    if args.all_sessions:
+        for a in targets:
+            cleared += SessionStore(os.path.join(C.agent_dir(home, a.name), "sessions.json")).clear_models()
+    scope = f"agent {agent.name!r}" if agent else "every Claude agent that has no model of its own"
+    out(f"Default model is now {name} for {scope}. A running WhatsClaw uses it from the next message, "
+        "no restart needed." + (f"\nCleared the own-model choice of {cleared} session(s)." if args.all_sessions else
+                               "\nSessions that picked their own model with +model keep it (add --all-sessions to reset them)."))
+    return 0
+

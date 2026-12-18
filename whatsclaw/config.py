@@ -20,6 +20,8 @@ import re
 import stat
 from dataclasses import dataclass, field
 
+from . import models
+
 try:  # Python 3.11+
     import tomllib
 except ImportError:  # pragma: no cover - older Pythons use the tomli backport
@@ -38,7 +40,7 @@ KEYRING_SERVICE = "whatsclaw"
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
-              "allow_auto", "allow_dangerous", "turn_timeout", "danger_minutes")
+              "allow_auto", "allow_dangerous", "turn_timeout", "danger_minutes", "models")
 INHERITED = ("backend", "model", "system_prompt", "tools", "stt")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
@@ -66,6 +68,7 @@ class AgentConfig:
     allow_dangerous: object = None  # written by `whatsclaw allow-dangerous`; the real unlock is a signed record
     turn_timeout: int = 900      # seconds an auto or dangerous task may run before it is stopped
     danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
+    models: list = field(default_factory=list)  # model names a chat may pick with +model (empty: the Claude aliases)
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
     deny: list = field(default_factory=list)   # text that blocks an action outright
@@ -131,6 +134,10 @@ def parse_config(data, path=None):
     if not isinstance(raw_defaults, dict):
         raise ConfigError("[defaults] must be a table")
     defaults.update(raw_defaults)
+    if defaults.get("claude_model") is not None:
+        _, problem = models.check_terminal("claude-cli", defaults["claude_model"])
+        if problem:
+            raise ConfigError(f"[defaults] claude_model: {problem}")
     raw_agents = data.get("agent", [])
     if not isinstance(raw_agents, list):
         raise ConfigError("agents must be written as [[agent]] tables")
@@ -180,6 +187,10 @@ def _make_agent(raw, defaults, index):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ConfigError(f"agent {name}: {key} must be a list of strings")
         rules[key] = value
+    listed = merged.get("models", [])
+    if not isinstance(listed, list) or not all(isinstance(m, str) and m.strip() and not any(c.isspace() for c in m)
+                                                for m in listed):
+        raise ConfigError(f"agent {name}: models must be a list of model names, for example models = [\"sonnet\", \"opus\"]")
     options = {k: v for k, v in merged.items() if k not in AGENT_KEYS}
     return AgentConfig(
         name=name, backend=str(merged.get("backend", "claude-cli")), account=str(merged.get("account", "")),
@@ -188,7 +199,7 @@ def _make_agent(raw, defaults, index):
         system_prompt=merged.get("system_prompt") or None, tools=tools,
         stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
         allow_dangerous=merged.get("allow_dangerous"), turn_timeout=limits["turn_timeout"],
-        danger_minutes=limits["danger_minutes"],
+        danger_minutes=limits["danger_minutes"], models=list(listed),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
 
 
@@ -345,6 +356,11 @@ _TABLE_HEADER = re.compile(r"^\s*\[")
 _NAME_LINE = re.compile(r"""^\s*name\s*=\s*(['"])(.*?)\1""")
 
 
+def effective_model(agent, defaults):
+    """The model an agent uses when a session has not chosen one (sonnet unless configured)."""
+    return models.default_for(agent.backend, agent.model, defaults.get("claude_model"))
+
+
 def _agent_blocks(lines):
     """(first line, line after the last) of every [[agent]] table."""
     blocks, start = [], None
@@ -385,10 +401,42 @@ def set_agent_key(home, name, key, value):
         break
     else:
         raise ConfigError(f"Agent {name!r} is not in {path}.")
+    _write_checked(path, original, "".join(lines))
+
+
+def _write_checked(path, original, text):
+    """Replace config.toml, keeping a .bak, and put the old file back if the new one would not load."""
     write_text(path + ".bak", original)
-    write_text(path, "".join(lines))
+    write_text(path, text)
     try:
         parse_config(_read_toml(path), path)
     except ConfigError:
         write_text(path, original)
         raise
+
+
+def set_defaults_key(home, key, value):
+    """Set `key = value` in the [defaults] table (made if missing), touching nothing else."""
+    path = config_path(home)
+    if not os.path.exists(path):
+        raise ConfigError(f"There is no {path}. Run 'whatsclaw add' first.")
+    with open(path, encoding="utf-8", newline="") as f:
+        original = f.read()
+    lines = original.splitlines(keepends=True)
+    new_line = f"{key} = {toml_value(value)}\n"
+    start = next((i for i, line in enumerate(lines) if re.match(r"^\s*\[\s*defaults\s*\]\s*(#.*)?$", line)), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines)) if _TABLE_HEADER.match(lines[i])), len(lines))
+        existing = [i for i in range(start + 1, end) if re.match(r"^\s*" + re.escape(key) + r"\s*=", lines[i])]
+        if existing:
+            lines[existing[0]] = new_line
+        else:
+            if not lines[start].endswith("\n"):
+                lines[start] += "\n"
+            lines.insert(start + 1, new_line)
+    else:
+        first = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), len(lines))
+        if first == len(lines) and lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines[first:first] = ["[defaults]\n", new_line, "\n"]
+    _write_checked(path, original, "".join(lines))

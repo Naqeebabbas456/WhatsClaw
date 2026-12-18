@@ -138,7 +138,8 @@ class ChatHelpTests(unittest.TestCase):
 
     def test_every_documented_bang_command_is_really_handled(self):
         samples = {"!sessions": "!sessions", "!forget name": "!forget x", "!agents": "!agents", "!help": "!help",
-                   "!mode": "!mode", "!mode name auto": "!mode x auto", "!stream disable": "!stream disable"}
+                   "!mode": "!mode", "!mode name auto": "!mode x auto", "!stream disable": "!stream disable",
+                   "!model": "!model", "!model name MODEL": "!model x opus", "!models": "!models"}
         listed = {syntax for _, syntax, _ in CHAT if syntax.startswith("!")}
         handled_by_the_bot = {"!pending", "!stop"}  # answered before the router (see test_stream_bot)
         self.assertEqual(listed - handled_by_the_bot, set(samples))

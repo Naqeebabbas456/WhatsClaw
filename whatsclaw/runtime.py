@@ -8,7 +8,7 @@ from . import guard
 from .approvals import Audit, Broker, Gatekeeper, Policy, claude_deny_rules
 from .backends import make_backend
 from .bot import Bot
-from .config import agent_dir, resolve_token
+from .config import agent_dir, config_path, effective_model, load_config, resolve_token
 from .prompt import build_system
 from .router import Router
 from .sessions import SessionStore
@@ -42,12 +42,39 @@ def make_transcriber(defaults, log=None):
     return transcriber
 
 
+class ModelDefault:
+    """The agent's default model. It is read again from config.toml whenever that file changes, so
+    `whatsclaw model NAME` (or an edit by hand) applies to a running agent on its next message."""
+
+    def __init__(self, home, agent, defaults, env=os.environ):
+        self.home, self.name, self.env = home, agent.name, env
+        self.value = effective_model(agent, defaults)
+        self.stamp = self._stamp()
+
+    def _stamp(self):
+        try:
+            return os.stat(config_path(self.home)).st_mtime_ns
+        except OSError:
+            return None
+
+    def __call__(self):
+        stamp = self._stamp()
+        if stamp != self.stamp:
+            self.stamp = stamp
+            try:
+                cfg = load_config(self.home, self.env)
+                self.value = effective_model(cfg.agent(self.name), cfg.defaults)
+            except Exception:  # noqa: BLE001  (a half-saved file: keep the last good value)
+                pass
+        return self.value
+
+
 def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None, about=None, **bot_options):
     """`bot_options` (log, limiter, stop) are passed straight to Bot."""
     data = agent_dir(home, agent.name)
     os.makedirs(data, exist_ok=True)
     token = resolve_token(agent, env, warn)
-    backend = make_backend(agent.backend, build_system(agent.system_prompt), data, model=agent.model,
+    backend = make_backend(agent.backend, build_system(agent.system_prompt), data, model=effective_model(agent, defaults),
                            tools=agent.tools, options=agent.options)
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
@@ -79,7 +106,8 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
                     agent_name=agent.name, auto_enabled=auto_enabled, auto_locked=auto_locked,
                     on_auto_change=lambda on: settings.set("allow_auto", on), dangerous_allowed=dangerous_allowed,
                     danger_minutes=agent.danger_minutes, turn_timeout=agent.turn_timeout,
-                    deny_rules=claude_deny_rules(home, agent.deny))
+                    deny_rules=claude_deny_rules(home, agent.deny), models=agent.models,
+                    default_model=ModelDefault(home, agent, defaults, env))
     return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, **bot_options)
