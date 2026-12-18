@@ -1,0 +1,35 @@
+# WhatsClaw
+
+Connects WhatsApp's personal Agents feature to AI agents (Claude, Codex, any command-line agent). Python 3.9+, MIT.
+Each agent has its own key, backend and sessions. See README.md for what it does and how to use it.
+
+## Commands
+
+- Run all tests: `.venv/bin/python -W ignore -m unittest -q` (about 680 tests, 15 seconds). Run them before every commit.
+- Start the bridge: `.venv/bin/whatsclaw run`
+- Check a setup: `.venv/bin/whatsclaw doctor --online`
+
+## Where things are
+
+- `whatsclaw/bot.py` receives messages and sends replies. `router.py` decides what a message means (`@name`, `!command`, `+mode`).
+- `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
+- `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
+- `config.py` and `manage.py` are `config.toml` and the terminal commands. `commands.py` is the one list behind `--help` and `!help`.
+
+## Rules for changes
+
+- Add tests for every change and keep the suite green. Prefer the standard library; a new dependency needs a reason.
+- One commit per feature or fix, with a message that says why (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
+  Do not add `Co-Authored-By` or "Generated with" lines to commits or pull requests. This is the maintainer's rule.
+- Never write, print or log an API key, token or password. Keys live in `~/.whatsclaw/keys/`.
+- Do not weaken the guards. `whatsclaw allow-dangerous`, `allow-send` and `deps --install` must stay possible only for a person at a terminal, never for an agent.
+- Do not push or publish anything without the maintainer's say-so.
+
+## Writing anything a WhatsApp user will read
+
+Follow `skills/whatsapp-writing/SKILL.md`: WhatsApp styling (not Markdown), the answer first, short paragraphs,
+plain English, a real-life story when explaining, and numbered choices when asking a question (there are no buttons).
+
+- The wording rules given to every agent live in `whatsclaw/style.py` (`VOICE`, `FORMAT`). They are paid for on every message, so keep them short. A test caps their size.
+- Any message the program writes itself must pass through `to_whatsapp()` unchanged. A test checks the help texts. Add new system messages to that test.
+- Saved files are never run through `to_whatsapp()`. Only chat text is.
