@@ -21,6 +21,7 @@ class ClaudeCLIBackend(Backend):
 
     name = "claude-cli"
     streaming = True
+    model_switch = True
 
     def __init__(self, system, cwd, binary="claude", timeout=180, model=None, tools="read", add_dirs=()):
         self.system, self.cwd, self.binary, self.timeout = system, cwd, binary, timeout
@@ -35,6 +36,15 @@ class ClaudeCLIBackend(Backend):
     def supports_images(self):
         return self.tools == "read"  # images are viewed with the Read tool
 
+    def _model_flags(self, model, effort):
+        """--model and --effort for this turn. A session's own choice beats the agent's default."""
+        flags = []
+        if model or self.model:
+            flags += ["--model", model or self.model]
+        if effort:
+            flags += ["--effort", effort]
+        return flags
+
     def diagnose(self):
         path = find_binary(self.binary)
         if not path:
@@ -43,11 +53,10 @@ class ClaudeCLIBackend(Backend):
         return [("ok", f"found {path}" + (f" ({version})" if version else "")),
                 ("warn", "sign-in can't be checked from here; if replies fail, run 'claude' once and sign in")]
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
         cmd = [*command(self.binary), "-p", "--tools", "Read" if self.tools == "read" else "",
                "--system-prompt-file", self.prompt_file, "--disable-slash-commands"]
-        if self.model:
-            cmd += ["--model", self.model]
+        cmd += self._model_flags(model, effort)
         if session_id:
             cmd += ["--resume", session_id]
         else:
@@ -65,7 +74,8 @@ class ClaudeCLIBackend(Backend):
         return r.stdout.strip(), session_id
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None,
-                   decide=None, progress=None, handle=None, mode="default", deny_rules=()):
+                   decide=None, progress=None, handle=None, mode="default", deny_rules=(), model=None,
+                   effort=None):
         """Run one turn with tools on. Claude Code pauses at every action that needs permission and asks us over
         its streaming protocol (a can_use_tool request); we answer through ``decide``. User and project settings
         are not loaded, so nobody's saved "always allow" rules can approve something behind the owner's back."""
@@ -75,8 +85,7 @@ class ClaudeCLIBackend(Backend):
                "--verbose", *MODES[mode].claude, "--permission-prompts", "host",
                "--permission-prompt-tool", "stdio", "--setting-sources", "", "--tools", STREAM_TOOLS,
                "--system-prompt-file", self.prompt_file, "--disable-slash-commands"]
-        if self.model:
-            cmd += ["--model", self.model]
+        cmd += self._model_flags(model, effort)
         for d in self.add_dirs:
             cmd += ["--add-dir", os.path.expanduser(d)]
         if session_id:

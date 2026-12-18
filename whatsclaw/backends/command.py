@@ -150,7 +150,9 @@ class CommandBackend(Backend):
             out.append(_TOKEN.sub(lambda m: values.get(m.group(1), m.group(0)), arg))
         return out
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
+    model_switch = True  # only among the names listed in config.toml
+
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
         work = workdir or self.cwd
         resuming = bool(session_id) and self.resume_template is not None
         template = self.resume_template if resuming else self.run_template
@@ -164,7 +166,7 @@ class CommandBackend(Backend):
         if not wants_stdin and prompt.startswith("-"):
             prompt = " " + prompt  # never let a chat message look like a command-line flag
         values = {"prompt": prompt, "session_id": sid, "workdir": os.path.abspath(work),
-                  "model": self.model or "", "system_prompt_file": os.path.abspath(self.prompt_file)}
+                  "model": model or self.model or "", "system_prompt_file": os.path.abspath(self.prompt_file)}
         images = [os.path.abspath(a.path) for a in attachments if a.kind == "image"]
         argv = self._expand(template, values, images)
         size = sum(len(a.encode("utf-8")) for a in argv)

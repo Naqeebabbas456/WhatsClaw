@@ -3,6 +3,7 @@ import json
 import os
 import uuid
 
+from ..models import api_id
 from .base import Backend, BackendError
 
 
@@ -57,7 +58,9 @@ class AnthropicAPIBackend(Backend):
             json.dump(self.history[session_id], f, ensure_ascii=False)
         os.replace(tmp, path)
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
+    model_switch = True
+
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
         session_id = session_id or str(uuid.uuid4())
         h = self._load(session_id, workdir)
         blocks = []
@@ -69,7 +72,7 @@ class AnthropicAPIBackend(Backend):
         messages = h[-(self.max_turns - 1):] if self.max_turns > 1 else []
         messages = messages + [{"role": "user", "content": blocks + [{"type": "text", "text": text}] if blocks else text}]
         try:
-            resp = self.client.messages.create(model=self.model, max_tokens=1000,
+            resp = self.client.messages.create(model=api_id(model or self.model), max_tokens=1000,
                                                system=self.system, messages=messages)
         except Exception as e:  # noqa: BLE001
             raise BackendError(str(e)[:300]) from e

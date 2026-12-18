@@ -62,8 +62,10 @@ class CodexCLIBackend(Backend):
             out.append(("warn", "could not check the Codex sign-in; if replies fail, run 'codex login'"))
         return out
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
-        extra = ["-m", self.model] if self.model else []
+    model_switch = True  # only among the names listed in config.toml; resuming with -m is untested
+
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
+        extra = ["-m", model or self.model] if (model or self.model) else []
         for a in attachments:
             if a.kind == "image":
                 extra += ["-i", os.path.abspath(a.path)]

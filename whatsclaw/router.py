@@ -26,7 +26,8 @@ from .approvals import parse_answer
 from .commands import whatsapp_help
 from .compat import safe_component
 from .media import compose_prompt
-from .modes import CHAT, DANGER, DEFAULT, LABELS, MODES, PLAN, parse_token, resolve, tag
+from . import models as M
+from .modes import CHAT, DANGER, DEFAULT, LABELS, MODES, PLAN, parse_tokens, resolve, tag
 from .outbound import materialize
 from .replay import History
 
@@ -90,7 +91,7 @@ class Reply:
 class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
-                 on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=()):
+                 on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -100,6 +101,8 @@ class Router:
         self.dangerous_allowed = dangerous_allowed or (lambda: False)  # only `whatsclaw allow-dangerous` can make this true
         self.agent_name, self.danger_minutes, self.turn_timeout = agent_name, danger_minutes, turn_timeout
         self.deny_rules = list(deny_rules)
+        self.models = list(models)  # the model names a chat may pick (empty: the Claude aliases, for Claude backends)
+        self.default_model = default_model or (lambda: M.default_for(backend.name))
         self.clock = clock
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
@@ -108,11 +111,59 @@ class Router:
         return os.path.join(self.workspaces, safe_component(name))
 
     def _target(self, t):
-        """(session name, message body, mode asked for or None) for an ordinary message."""
+        """(session name, Tokens) for an ordinary message: the mode, model and effort it asks for, and its text."""
         m = NAME_RE.match(t)
         name, body = (m.group(1).lower(), (m.group(2) or "").strip()) if m else (self.store.last, t)
-        parsed = parse_token(body)
-        return (name, parsed[1], parsed[0]) if parsed else (name, body, None)
+        return name, parse_tokens(body)
+
+    def model_for(self, name):
+        """(model, chosen_for_this_session, note). A chosen model that is no longer allowed is dropped, with a note."""
+        stored = self.store.model(name)
+        if stored:
+            ok, _ = M.check(self.backend.name, self.models, stored)
+            if ok:
+                return ok, True, ""
+            self.store.set_model(name, None)
+            return self.default_model(), False, f"\n\n(@{name}'s model {stored!r} is no longer allowed, so it uses the default.)"
+        return self.default_model(), False, ""
+
+    def _model_status(self, name):
+        model, chosen, _ = self.model_for(name)
+        effort = self.store.effort(name)
+        return (f"@{name}: model {model or 'the CLI default'} ({'chosen for this session' if chosen else 'the default'}); "
+                f"effort {effort or 'the default'}.")
+
+    def _models_text(self):
+        options = M.allowed(self.backend.name, self.models)
+        default = self.default_model()
+        text = ("Models you can pick: " + ", ".join(options) + ".") if options else (
+            "This agent has no list of models to pick from (the owner can add models = [...] to config.toml).")
+        return (f"{text}\nThe default for every session: {default or 'the CLI default'}. Pick one with +model NAME "
+                "(or +model default). The owner changes the default with: whatsclaw model NAME")
+
+    def _check_model_tokens(self, tok):
+        """An error message if the model/effort in these tokens can't be used, else None. Changes nothing."""
+        if tok.model is None and tok.effort is None:
+            return None
+        if not getattr(self.backend, "model_switch", False):
+            return f"The {self.backend.name} backend can't switch models."
+        if tok.model:
+            ok, err = M.check(self.backend.name, self.models, tok.model)
+            if not ok:
+                return err
+        if tok.effort:
+            if self.backend.name != "claude-cli":
+                return "Effort can only be set for claude-cli agents."
+            ok, err = M.check_effort(tok.effort)
+            if not ok:
+                return err
+        return None
+
+    def _apply_model_tokens(self, name, tok):
+        if tok.model is not None:
+            self.store.set_model(name, M.check(self.backend.name, self.models, tok.model)[0] if tok.model else None)
+        if tok.effort is not None:
+            self.store.set_effort(name, tok.effort or None)
 
     def mode_of(self, name):
         """The session's mode right now. A mode whose permission was withdrawn or ran out counts as approval mode."""
@@ -161,10 +212,12 @@ class Router:
             return False
         if self._plan_answer(t) == "yes":
             return True
-        name, body, mode = self._target(t)
-        if mode is None:
+        name, tok = self._target(t)
+        if tok.error or (tok.mode is None and not tok.body and (tok.model is not None or tok.effort is not None)):
+            return False  # only changes a setting: answered at once
+        if tok.mode is None:
             return self.is_streaming(name)
-        return mode != CHAT and self._gate(mode)[0] == "ok"
+        return tok.mode != CHAT and self._gate(tok.mode)[0] == "ok"
 
     def _set_stream_enabled(self, on):
         self.stream_enabled = on
@@ -243,6 +296,25 @@ class Router:
             mode = self.mode_of(name)
             return Reply(f"@{name} is in {mode} mode: {MODES[mode].summary}.\nSwitch with +chat, +default, +plan, "
                          "+edits, +auto or +danger (or '!mode NAME auto').")
+        if low == "!models":
+            return Reply(self._models_text())
+        if low == "!model" or low.startswith("!model "):
+            parts = t.split()[1:]
+            if not parts:
+                return Reply(self._model_status(self.store.last) + "\nChange it with +model NAME (see !models).")
+            if len(parts) == 1:
+                value, current = parts[0], self.store.last
+                ok, err = M.check(self.backend.name, self.models, value)
+                if ok or value.lower() in M.RESET_WORDS:
+                    t = f"@{current} +model {value}"
+                elif value.lstrip("@").lower() in self.store.known_names():
+                    return Reply(self._model_status(value.lstrip("@").lower()))
+                else:
+                    return Reply(err)
+            elif len(parts) == 2:
+                t = f"@{parts[0].lstrip('@').lower()} +model {parts[1]}"
+            else:
+                return Reply("Usage: !model, !model NAME, or !model SESSION NAME")
         mm = MODE_RE.match(t)
         if mm and resolve(mm.group(2)):
             t = f"@{mm.group(1).lower()} +{resolve(mm.group(2))}"
@@ -252,13 +324,21 @@ class Router:
             mo = MODE_ONLY_RE.match(t)
             if mo and resolve(mo.group(1)):
                 t = f"+{resolve(mo.group(1))}"
-        name, body, mode = self._target(t)
+        name, tok = self._target(t)
+        body, mode = tok.body, tok.mode
+        if tok.error:
+            return Reply(tok.error)
+        problem = self._check_model_tokens(tok)
+        if problem:
+            return Reply(problem)
+        settings = tok.model is not None or tok.effort is not None
         notice = ""
         if mode == CHAT:
             self.store.set_mode(name, CHAT)
+            self._apply_model_tokens(name, tok)
             if not body:
                 self.store.set_last(name)
-                return Reply(f"@{name} is back to normal chat (no tools).")
+                return Reply(f"@{name} is back to normal chat (no tools)." + (" " + self._model_status(name) if settings else ""))
         elif mode is not None:
             kind, info = self._gate(mode)
             if kind == "refuse":
@@ -267,17 +347,24 @@ class Router:
                 self._confirm = (info, name, mode, self.clock() + CONFIRM_SECONDS)
                 return Reply((ENABLE_PROMPT if info == "stream" else AUTO_PROMPT).format(name=name, mode=mode))
             message = self._switch(name, mode)
+            self._apply_model_tokens(name, tok)
             if not body:
-                return Reply(message)
+                return Reply(message + ("\n" + self._model_status(name) if settings else ""))
             notice = "\n\n" + message if mode != DEFAULT else message[len(f"Stream mode is on for @{name}."):]
+        elif settings:
+            self._apply_model_tokens(name, tok)
+            if not body:
+                self.store.set_last(name)
+                return Reply(self._model_status(name))
         elif not body:
             self.store.set_last(name)
             return Reply(f"Switched to @{name}. Your next messages go there.")
         mode = self.mode_of(name)
         if mode != CHAT and io is None:
             return Reply("Stream sessions run in the background; please send that again.")
-        reply = self._ask(name, body, attachments, io if mode != CHAT else None, mode)
-        reply.text = f"{tag(name, mode)} " + reply.text + notice
+        model, chosen, stale = self.model_for(name)  # once per turn: it may drop a model that is no longer allowed
+        reply = self._ask(name, body, attachments, io if mode != CHAT else None, mode, model)
+        reply.text = f"{tag(name, mode, model if chosen else None)} " + reply.text + notice + stale
         if mode == PLAN:
             back = self.store.return_mode(name)
             self._plan = (name, self.clock() + PLAN_SECONDS)
@@ -285,7 +372,7 @@ class Router:
                            f"{back if back not in (CHAT, PLAN) else DEFAULT} mode), or tell me what to change.")
         return reply
 
-    def _ask(self, name, body, attachments, io=None, mode=CHAT):
+    def _ask(self, name, body, attachments, io=None, mode=CHAT, model=None):
         sess = self.store.get(name)
         if sess and sess["backend"] != self.backend.name:
             return Reply(f"Session @{name} was made with the {sess['backend']} backend but "
@@ -328,13 +415,13 @@ class Router:
                 text, new_id = self.backend.ask_stream(
                     prompt, sid, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
                     decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=progress,
-                    handle=io.handle, mode=mode, deny_rules=self.deny_rules)
+                    handle=io.handle, mode=mode, deny_rules=self.deny_rules, **self._model_args(name, model))
             finally:
                 if timer:
                     timer.cancel()
         else:
             text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
-                                            attachments=moved, workdir=work)
+                                            attachments=moved, workdir=work, **self._model_args(name, model))
         if history:
             new_id = sid or str(uuid.uuid4())
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply
@@ -343,6 +430,12 @@ class Router:
             names = ", ".join(a.name for a in moved)
             history.append(body or f"(sent {names})", clean)
         return Reply(clean, files)
+
+    def _model_args(self, name, model):
+        """model= and effort= for the backend, only when it can switch (older plugin backends don't know them)."""
+        if not getattr(self.backend, "model_switch", False):
+            return {}
+        return {"model": model, "effort": self.store.effort(name)}
 
     def _time_out(self, handle):
         handle.reason = f"time limit of {self.turn_timeout // 60} min reached"

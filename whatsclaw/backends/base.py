@@ -42,6 +42,7 @@ class Backend:
     resumable = True
     can_restrict_tools = True
     streaming = False
+    model_switch = False  # ask() and ask_stream() accept model= and effort=, so a session can pick its own model
 
     def supports_images(self):
         return False
@@ -50,11 +51,13 @@ class Backend:
         """Self-check for `whatsclaw doctor`: a list of (level, message), level "ok", "warn" or "fail"."""
         return []
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None):
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
+        """``model`` and ``effort`` are only passed when ``model_switch`` is True; they override the agent's own."""
         raise NotImplementedError
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None,
-                   decide=None, progress=None, handle=None, mode="default", deny_rules=()):
+                   decide=None, progress=None, handle=None, mode="default", deny_rules=(), model=None,
+                   effort=None):
         """Like ask(), but the agent may use tools. ``mode`` is one of whatsclaw.modes.MODES. Before each risky
         action call ``decide(tool, input)``, which returns (allowed, message_for_the_agent) (not called in modes
         where the agent never asks). ``progress(tool, input)`` reports each tool call, ``handle`` (TurnHandle)
