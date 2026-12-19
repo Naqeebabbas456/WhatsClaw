@@ -9,3 +9,6 @@ build/
 dist/
 keys/
 *.key
+
+# Local notes and private copies (not published)
+*.local.md
