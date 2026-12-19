@@ -39,7 +39,12 @@ token_keyring = true        # the key is in the system keychain (pip install key
 Per-agent settings: `name` (lowercase letters, digits, `-`, `_`), `account`, `backend`, `model`,
 `system_prompt` (replaces the default persona; the safety rules and file protocol stay), `tools`
 (`"read"` lets the agent view images and PDFs inside its own session folder; `"none"` turns tools off),
-`stt`. Any other key is passed to the backend as a setting (for example `timeout`, `binary`).
+`stt`, `claude_tokens`. Any other key is passed to the backend as a setting (for example `timeout`, `binary`).
+
+`claude_tokens` (claude-cli agents only, at most three, set per agent and never inherited from `[defaults]`) lists
+Claude tokens to use one after another, each as `"env:VARIABLE_NAME"` or `"file:/path/to/file"`:
+`claude_tokens = ["file:~/.whatsclaw/keys/work-claude-1.token", "env:CLAUDE_TOKEN_2"]`. The tokens themselves never go
+in this file. `whatsclaw claude-token add` edits it for you. See [Claude tokens](installation.md#claude-tokens).
 
 Data for each agent is kept apart in `~/.whatsclaw/agents/<name>/` (`state.json`, `sessions.json`,
 `workspaces/<session>/{inbox,outbox}`). Files you send are stored there and are not cleaned up

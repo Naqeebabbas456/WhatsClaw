@@ -77,5 +77,11 @@ class DocsTests(unittest.TestCase):
                 self.assertIn(block, known, f"{os.path.relpath(page, ROOT)}: whatsclaw {block}")
 
 
+    def test_the_docs_name_the_claude_code_version_it_was_tested_with(self):
+        from whatsclaw.backends.claude_cli import CLAUDE_TESTED
+        self.assertIn(CLAUDE_TESTED, read(os.path.join(ROOT, "docs", "installation.md")))
+        self.assertIn(CLAUDE_TESTED, read(os.path.join(ROOT, "README.md")))
+        self.assertIn(CLAUDE_TESTED, read(os.path.join(ROOT, "CLAUDE.md")))
+
 if __name__ == "__main__":
     unittest.main()

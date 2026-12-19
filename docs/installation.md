@@ -50,6 +50,8 @@ Extras you can add in the brackets (`pip install -e ".[voice,api]"`):
 ## 3. Sign in to your AI
 
 - **Claude:** run `claude` once and sign in. WhatsClaw then uses that login. See the [subscription note](security.md#claude-subscription-note).
+  To use a token from `claude setup-token` instead (for example on a server where you can't sign in in a browser, or
+  to carry on with a second token when one reaches its limit), see [Claude tokens](#claude-tokens).
 - **Codex:** run `codex login`.
 - **Anthropic API:** set `ANTHROPIC_API_KEY` and use the `anthropic-api` agent type.
 
@@ -117,6 +119,45 @@ your agents go quiet, and messages sent meanwhile are answered when it starts ag
 - **Best for 24/7:** a computer or small server that never sleeps. Be careful with [stream modes](modes.md) there,
   because approved commands run on that machine.
 - Installing WhatsClaw as a background service is **not built in yet**. Use `launchd`, `systemd`, Task Scheduler or similar.
+
+## Claude tokens
+
+`claude setup-token` makes a long-lived token for your own Claude subscription, for places where you can't sign in
+with a browser. WhatsClaw can use up to three of them per Claude agent, one after another: when Claude says one has
+reached its usage limit, WhatsClaw remembers when it resets and carries on with the next, in the same session.
+Everything in a session stays available whichever token started it.
+
+1. On any computer where you are signed in to Claude Code, run `claude setup-token` and copy the token it prints.
+   Treat it like a password, and never paste it into a WhatsApp chat (WhatsClaw refuses messages that contain one).
+2. On the computer that runs WhatsClaw, add it. This asks you to read a short warning and type `yes`, then asks for
+   the token with the typing hidden:
+   ```
+   whatsclaw claude-token add work
+   ```
+   It is saved in `~/.whatsclaw/keys/` for you alone and listed in `config.toml` as `claude_tokens`. Or, instead of
+   pasting, point at an environment variable you set yourself: `whatsclaw claude-token add work --env CLAUDE_TOKEN_2`.
+3. Check it: `whatsclaw doctor work --online` makes one tiny real request per token. `whatsclaw claude-token list`
+   shows each token's name and state, and `!token` in WhatsApp shows the same.
+
+A running WhatsClaw uses an added or removed token from the next message, with no restart. When every token is at its
+limit, the agent says when the first one is back and which command adds another. Only a person at a terminal can add
+or remove tokens; agents are blocked from running `whatsclaw`.
+
+Please read [the notes on tokens and Anthropic's terms](security.md#claude-tokens) first.
+
+## Pinning the Claude Code version
+
+WhatsClaw was built and tested with **Claude Code 2.1.353**. Newer versions usually keep working, and `whatsclaw
+doctor` tells you when yours differs. Token failover needs 2.1.341 or newer (it uses `--allow-account-switch`).
+If replies break after Claude Code updates itself, go back to the tested version. With an npm install:
+
+```
+npm install -g @anthropic-ai/claude-code@2.1.353
+claude --version
+```
+
+If you installed Claude Code another way, check its own documentation for installing a specific version. Claude Code
+may update itself again later; see its settings for turning auto-update off.
 
 ## Updating
 

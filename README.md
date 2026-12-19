@@ -52,7 +52,8 @@ Agent:  [@cv]
 ## Quick start
 
 You need **Python 3.9+**, WhatsApp with the Agents feature, and one AI to talk to (for example
-[Claude Code](https://code.claude.com), signed in). Full details: [Installation](docs/installation.md).
+[Claude Code](https://code.claude.com), signed in; built and tested with Claude Code 2.1.353, see
+[pinning the version](docs/installation.md#pinning-the-claude-code-version)). Full details: [Installation](docs/installation.md).
 
 **1. Create an agent in WhatsApp** (Settings > Agents). Open its chat, then **Chat info > API key**, and copy the key.
 Treat it like a password.

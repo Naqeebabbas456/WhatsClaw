@@ -25,6 +25,25 @@ Work through these in order:
 Install [Claude Code](https://code.claude.com) and run `claude` once to sign in. `whatsclaw doctor` shows whether it
 finds the program. If you installed it somewhere unusual, put it on your `PATH`.
 
+## "Every Claude token for this agent is at its usage limit"
+
+Claude Code stops when a plan's usage limit is reached, and the message says when it resets. WhatsClaw tells you when
+the first token comes back. To keep going sooner, add another of your own tokens:
+`whatsclaw claude-token add NAME` (see [Claude tokens](installation.md#claude-tokens)). `whatsclaw claude-token list`
+shows each token's state. A task that was cut off part-way is not repeated on another token (some of its actions had
+already run); send "continue" and it carries on with the next one.
+
+## "Claude rejected the login"
+
+The token is revoked, expired or wrong, or the Claude login on the computer has lapsed. Make a new token with
+`claude setup-token` and add it again, or run `claude` once and sign in. `whatsclaw doctor --online` tests each token.
+A token replaced under the same name is tried again automatically.
+
+## "I couldn't continue the earlier Claude session"
+
+Claude Code's saved copy of a conversation was removed, or it can't be continued. WhatsClaw started a new session and
+gave it your last messages, so the conversation carries on. Older messages are not remembered.
+
 ## macOS says "Operation not permitted"
 
 macOS blocks Terminal from reading some folders (Desktop, Documents, Downloads) until you allow it.

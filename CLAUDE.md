@@ -22,6 +22,12 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 commands, modes, files, models, configuration, security, troubleshooting). When behaviour changes, update the page that
 describes it. `tests/test_docs.py` fails on a broken link, and `tests/test_cli.py` fails if a chat command is undocumented.
 
+## Claude Code version
+
+Built and tested with **Claude Code 2.1.353** (`CLAUDE_TESTED` in `whatsclaw/backends/claude_cli.py`; `doctor` warns when the
+installed version differs). When you re-test against a newer one, change that constant and `docs/installation.md` together
+(a test checks the docs name it). `--allow-account-switch` needs 2.1.341+ (`CLAUDE_SWITCH_MIN`).
+
 ## Rules for changes
 
 - Add tests for every change and keep the suite green. Prefer the standard library; a new dependency needs a reason.
