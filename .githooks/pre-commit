@@ -1,0 +1,5 @@
+#!/bin/sh
+# Installed by scripts/check_secrets.py --install-hook. Stops a commit that contains a secret.
+# To commit anyway (after checking it is not real): git commit --no-verify
+PY=$(command -v python3 || command -v python) || { echo "pre-commit: no python found, secret check skipped" >&2; exit 0; }
+exec "$PY" "$(git rev-parse --show-toplevel)/scripts/check_secrets.py" --staged
