@@ -100,6 +100,17 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(out, ["yes"])
         self.assertIsNone(b.pending)
 
+    def test_resume_in_plain_words_is_not_an_answer_while_something_waits(self):
+        b, _ = self.make()
+        t, out = self.ask_in_thread(b)
+        self.assertIn("Approval #1 is waiting", b.intercept("resume work"))  # plain words never reach the router
+        self.assertIsNotNone(b.pending)
+        self.assertIsNone(b.intercept("!resume work"))  # a ! command passes through; it can't answer the request
+        self.assertIsNotNone(b.pending)
+        b.intercept("no")
+        t.join(2)
+        self.assertEqual(out, ["no"])
+
     def test_no_and_always(self):
         for word, want in [("no", "no"), ("always", "always"), ("y1", "yes"), ("n1", "no")]:
             b, _ = self.make()

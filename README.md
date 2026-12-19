@@ -99,6 +99,7 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 | `+model opus` | Switches this session's AI model (sonnet is the default). |
 | `+default`, `+plan`, `+auto`, `+chat` | Lets the agent run commands (asking you first), plan, work on its own, or just talk. |
 | `yes` / `no` / `always` | Answers the agent when it asks permission. |
+| `!resume`, `!resume 2` | List your sessions, newest first, or switch to one and see where you left off. |
 | `!sessions`, `!forget work` | List your sessions, or stop resuming one. |
 | `!stop` | Cancels the running task. |
 | `!help` | Shows every command. |

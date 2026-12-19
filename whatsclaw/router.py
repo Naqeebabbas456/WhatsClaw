@@ -4,6 +4,7 @@
   @name           -> switch to session "name"
   message         -> continue the most recently used session
   !sessions       -> list sessions
+  !resume         -> list your sessions, newest first; !resume 2 or !resume name switches to one with a recap
   !forget name    -> stop resuming a session
   !agents         -> list the agents running on this host
   @name +stream message -> run the session in stream mode: the agent may use tools and asks you to
@@ -22,6 +23,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from . import claude_sessions as cs
 from . import claude_tokens
 from .approvals import parse_answer
 from .backends.base import BackendError, SessionLost
@@ -36,6 +38,9 @@ from .replay import History
 NAME_RE = re.compile(r"^@([A-Za-z0-9_-]{1,30})(?:\s+(.*))?$", re.S)
 MODE_RE = re.compile(r"^!mode\s+@?([A-Za-z0-9_-]{1,30})\s+(\+?\w+)$", re.I)
 MODE_ONLY_RE = re.compile(r"^!mode\s+(\+?\w+)$", re.I)
+RESUME_RE = re.compile(r"^!resume(?:\s+(.*))?$", re.I | re.S)
+PLAIN_RESUME_RE = re.compile(r"^resume\s+@?(\S+)\s*$", re.I)  # "resume work": only when that is the whole message
+RESUME_LIST = 10
 CONFIRM_SECONDS = 300
 PLAN_SECONDS = 3600
 GO = ("go", "go ahead", "run it", "do it")
@@ -116,7 +121,7 @@ class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
                  on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None,
-                 send_allowed=None, send_audit=None, protected=(), send_roots=None):
+                 send_allowed=None, send_audit=None, protected=(), send_roots=None, claude_root=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -133,6 +138,8 @@ class Router:
         self.protected = list(protected)  # folders !send must never read from (WhatsClaw's own)
         self.send_roots = send_roots  # the folders !send may read from without the switch (None: Desktop, Documents, Downloads)
         self.clock = clock
+        self.claude_root = claude_root  # where Claude Code keeps its sessions (None: the usual place)
+        self._listed = []  # the session names the last !resume list showed, so "!resume 2" means the same one
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
         self._choices = None  # (paths, expiry): several files matched a name, waiting for "!send 2"
@@ -397,6 +404,9 @@ class Router:
             return Reply(f"Sessions: {names}\nCurrent: @{self.store.last}\n"
                          f"Backend: {self.backend.name}\n"
                          "Use '@name message' to switch or create one.")
+        resume = self._resume_words(t)
+        if resume is not None:
+            return self._resume(resume)
         if low == "!agents":
             return Reply(self.about() if self.about else f"Backend: {self.backend.name}")
         if low in ("!token", "!tokens"):
@@ -494,6 +504,111 @@ class Router:
             reply.text += (f"\n\nNothing has run. Reply yes to carry out this plan (then @{name} goes back to "
                            f"{back if back not in (CHAT, PLAN) else DEFAULT} mode), or tell me what to change.")
         return reply
+
+    # ---- !resume ---------------------------------------------------------------------------------------------
+
+    def _resume_words(self, t):
+        """What follows "!resume" (possibly empty) when this message is a resume request, else None. The plain form
+        "resume work" counts only when the whole message is "resume" and an existing session name or a whole session
+        id, so a sentence like "resume writing my CV" stays an ordinary message."""
+        m = RESUME_RE.match(t)
+        if m:
+            return (m.group(1) or "").strip()
+        m = PLAIN_RESUME_RE.match(t)
+        if m:
+            word = m.group(1)
+            if self.store.get(word.lower()) is not None or cs.is_uuid(word):
+                return word
+        return None
+
+    def _ago(self, name):
+        at = self.store.used_at(name)
+        if at is None:
+            return "a while ago"
+        seconds = max(0, self.clock() - at)
+        for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+            if seconds >= size:
+                n = int(seconds // size)
+                return f"{n} {unit}{'' if n == 1 else 's'} ago"
+        return "just now"
+
+    def _saved_turn(self, name):
+        """(last question, last answer) WhatsClaw saved for a session, or None."""
+        turns = History(os.path.join(self.workspace(name), "history.json")).load()
+        if turns:
+            return turns[-1]["user"], turns[-1]["assistant"]
+        return None
+
+    def _recap(self, name):
+        """Short lines about where a session left off: from WhatsClaw's own saved chat, else from Claude's file."""
+        saved = self._saved_turn(name)
+        if saved:
+            question, answer = cs.snippet(saved[0]), cs.snippet(saved[1])
+        else:
+            question = answer = ""
+            sess = self.store.get(name)
+            if sess and self.backend.name == "claude-cli":
+                found = cs.find(sess["id"], self.claude_root or cs.projects_root())
+                if len(found) == 1 and found[0].id == sess["id"]:
+                    d = cs.describe(found[0])
+                    question, answer = d["last_user"], d["last_assistant"]
+        if not (question or answer):
+            return "There is no saved preview of it yet."
+        lines = []
+        if question:
+            lines.append(f"Last question: {question}")
+        if answer:
+            lines.append(f"Last answer: {answer}")
+        return "\n".join(lines)
+
+    def _switch_to(self, name):
+        self.store.set_last(name)
+        mode = self.mode_of(name)
+        what = f"{mode} mode" if mode != CHAT else "chat mode (no tools)"
+        if self.store.get(name) is None:
+            return Reply(f"Switched to @{name} ({what}). It has no conversation yet; your next message starts one.")
+        return Reply(f"Switched to @{name} ({what}). Your next messages go there.\n\n{self._recap(name)}")
+
+    def _resume_list(self):
+        names = self.store.recent(RESUME_LIST)
+        if not names:
+            self._listed = []
+            return Reply("You have no sessions yet. Send '@name message' to start one.")
+        self._listed = names
+        lines = ["Your sessions, newest first:"]
+        for number, name in enumerate(names, 1):
+            current = " (current)" if name == self.store.last else ""
+            lines.append(f"{number}. @{name}: {self.mode_of(name)}, {self._ago(name)}{current}")
+            saved = self._saved_turn(name)
+            if saved and saved[0]:
+                lines.append(f'   "{cs.snippet(saved[0], 60)}"')
+        lines.append("\nResume one: !resume 2 or !resume NAME.")
+        return Reply("\n".join(lines))
+
+    def _resume(self, arg):
+        if not arg:
+            return self._resume_list()
+        parts = arg.split()
+        target = parts[0].lstrip("@")
+        key = target.lower()
+        if len(parts) > 1:
+            return Reply("Usage: !resume (to list), !resume 2, !resume NAME")
+        if self.store.get(key) is not None or key in self.store.known_names():
+            return self._switch_to(key)
+        if key.isdigit():
+            number = int(key)
+            if not self._listed:
+                return Reply("Send !resume first to see the numbered list.")
+            if not 1 <= number <= len(self._listed):
+                return Reply(f"There is no number {number} in the list (1 to {len(self._listed)}). Send !resume to see it again.")
+            return self._switch_to(self._listed[number - 1])
+        if cs.looks_like_id(key):  # a session id: one of ours, or (step 4) one from the computer
+            mine = [n for n in self.store.names() if (self.store.get(n) or {}).get("id", "").startswith(key)
+                    and len(key) >= cs.MIN_PREFIX]
+            if len(mine) == 1:
+                return self._switch_to(mine[0])
+        names = ", ".join("@" + n for n in self.store.names()) or "none yet"
+        return Reply(f"I don't know a session called {target!r}. Your sessions: {names}. Send !resume for the list.")
 
     def _ask(self, name, body, attachments, io=None, mode=CHAT, model=None):
         sess = self.store.get(name)

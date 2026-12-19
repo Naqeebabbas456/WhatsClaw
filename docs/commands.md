@@ -39,6 +39,9 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `message` | continue the session you used last |
 | `@name` | switch to a session without sending a message |
 | `!sessions` | list your sessions and the current one |
+| `!resume` | list your sessions, newest first, with a numbered list |
+| `!resume 2` or `!resume name` | switch to a session from the list, with a short recap (nothing is sent to the AI) |
+| `resume name` | the same, as plain words. It only counts when the whole message is `resume` plus an existing session name, so "resume writing my CV" is an ordinary message. |
 | `!forget name` | stop resuming a session (its history stays on disk) |
 
 **Files and voice**
