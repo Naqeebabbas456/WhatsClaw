@@ -141,7 +141,7 @@ class ChatHelpTests(unittest.TestCase):
         samples = {"!sessions": "!sessions", "!forget name": "!forget x", "!agents": "!agents", "!help": "!help",
                    "!mode": "!mode", "!mode name auto": "!mode x auto", "!stream disable": "!stream disable",
                    "!model": "!model", "!model name MODEL": "!model x opus", "!models": "!models",
-                   "!send /path/to/file": "!send /nope/none"}
+                   "!send /path/to/file": "!send /nope/none", "!token": "!token"}
         listed = {syntax for _, syntax, _ in CHAT if syntax.startswith("!")}
         handled_by_the_bot = {"!pending", "!stop"}  # answered before the router (see test_stream_bot)
         self.assertEqual(listed - handled_by_the_bot, set(samples))

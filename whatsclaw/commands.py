@@ -38,6 +38,7 @@ CHAT = [
     ("Models: pick the model for a session", "!model name MODEL", "set another session's model"),
     ("Models: pick the model for a session", "!models", "list the models you can pick and the default"),
     ("Info", "!agents", "list the agents running on this computer"),
+    ("Info", "!token", "show which Claude token this agent is using and which are at their limit"),
     ("Info", "!help", "show this list"),
 ]
 

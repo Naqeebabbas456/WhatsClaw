@@ -22,7 +22,9 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from . import claude_tokens
 from .approvals import parse_answer
+from .backends.base import BackendError, SessionLost
 from .commands import whatsapp_help
 from .compat import safe_component
 from .media import compose_prompt
@@ -39,6 +41,9 @@ PLAN_SECONDS = 3600
 GO = ("go", "go ahead", "run it", "do it")
 
 HELP = whatsapp_help()
+SECRET_NOTICE = ("That looks like a secret key or token, so I did not send it to the AI or save it. Please don't paste keys "
+                 "in a chat: agent chats on WhatsApp are not end-to-end encrypted. If it was a real key, make a new one. "
+                 "To add a Claude token safely, run this on the computer: whatsclaw claude-token add")
 
 SEND_OFF = ("Sending files from this computer is turned off. To turn it on, run this yourself in a terminal on that "
             "computer: whatsclaw allow-send {name}")
@@ -363,6 +368,8 @@ class Router:
     def handle(self, text, attachments=(), io=None):
         t = text.strip()
         low = t.lower()
+        if claude_tokens.looks_like_secret(t):  # never passed on, saved or logged
+            return Reply(SECRET_NOTICE)
         confirm, self._confirm = self._confirm, None  # a question is only good for the very next message
         if confirm:
             kind, cname, cmode, expiry = confirm
@@ -392,6 +399,12 @@ class Router:
                          "Use '@name message' to switch or create one.")
         if low == "!agents":
             return Reply(self.about() if self.about else f"Backend: {self.backend.name}")
+        if low in ("!token", "!tokens"):
+            lines = self.backend.token_status()
+            if not lines:
+                return Reply("This agent has no Claude tokens set up, so it uses the Claude login on the computer.")
+            return Reply("Claude tokens for this agent (tried in this order):\n" + "\n".join(lines) +
+                         "\nTo add one, run on the computer: whatsclaw claude-token add")
         if low == "!help":
             return Reply(HELP)
         if low == "!send" or low.startswith("!send ") or low.startswith("!send\n"):
@@ -509,7 +522,14 @@ class Router:
         if not self.backend.resumable:  # the backend can't continue a session: replay the saved chat instead
             history = History(os.path.join(work, "history.json"))
             prompt = history.render(prompt)
-        if io is not None:
+        # A backend that can resume still keeps a short copy of the chat, so if its saved session is ever lost
+        # (removed, or made under another account) the conversation starts again with the last messages.
+        memo = History(os.path.join(work, "history.json")) if history is None and getattr(self.backend, "keeps_history", False) else None
+
+        def go(text_in, session):
+            if io is None:
+                return self.backend.ask(text_in, None if history else session, label=f"whatsclaw-{name}",
+                                        attachments=moved, workdir=work, **self._model_args(name, model))
             spec = MODES[mode]
             io.visible = spec.visible
 
@@ -524,25 +544,40 @@ class Router:
                 timer.daemon = True
                 timer.start()
             try:
-                text, new_id = self.backend.ask_stream(
-                    prompt, sid, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
+                return self.backend.ask_stream(
+                    text_in, session, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
                     decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=progress,
                     handle=io.handle, mode=mode, deny_rules=self.deny_rules, **self._model_args(name, model))
             finally:
                 if timer:
                     timer.cancel()
-        else:
-            text, new_id = self.backend.ask(prompt, None if history else sid, label=f"whatsclaw-{name}",
-                                            attachments=moved, workdir=work, **self._model_args(name, model))
+
+        notes = []
+        try:
+            try:
+                text, new_id = go(prompt, sid)
+            except SessionLost:
+                if sid is None or memo is None:
+                    raise
+                notes.append("(I couldn't continue the earlier Claude session, so I started a new one and gave it your last messages.)")
+                text, new_id = go(memo.render(prompt), None)
+        except BackendError as e:
+            if getattr(e, "friendly", False):  # written for the user: show it instead of a generic error
+                return Reply(str(e))
+            raise
+        taken = self.backend.take_notice()
+        if taken:
+            notes.append(taken)
         if history:
             new_id = sid or str(uuid.uuid4())
         self.store.put(name, self.backend.name, new_id)  # only saved after a successful reply
         clean, files = materialize(text, os.path.join(work, "outbox"), moved,
                                    external=lambda raw: self._agent_send(name, raw))
-        if history:
+        log = history or memo
+        if log:
             names = ", ".join(a.name for a in moved)
-            history.append(body or f"(sent {names})", clean)
-        return Reply(clean, files)
+            log.append(body or f"(sent {names})", clean)
+        return Reply(clean + ("\n\n" + "\n".join(notes) if notes else ""), files)
 
     def _model_args(self, name, model):
         """model= and effort= for the backend, only when it can switch (older plugin backends don't know them)."""

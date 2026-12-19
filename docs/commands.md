@@ -91,6 +91,7 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | Send | What it does |
 |---|---|
 | `!agents` | list the agents running on this computer |
+| `!token` | show which Claude token this agent is using and which are at their limit |
 | `!help` | show this list |
 
 More on [permission modes and approvals](modes.md), [files](files.md) and [models](models.md).
