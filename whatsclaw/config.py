@@ -40,7 +40,7 @@ KEYRING_SERVICE = "whatsclaw"
 # Keys every agent understands. Anything else is passed on to its backend as an option.
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
-              "allow_auto", "allow_dangerous", "allow_send_files", "send_roots", "turn_timeout", "danger_minutes", "models", "keep_files_days",
+              "allow_auto", "allow_dangerous", "allow_send_files", "allow_resume", "send_roots", "turn_timeout", "danger_minutes", "models", "keep_files_days",
               "show_tool_calls", "claude_tokens")
 INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days", "send_roots", "show_tool_calls")
 
@@ -68,6 +68,7 @@ class AgentConfig:
     allow_auto: object = None    # like allow_stream, for +auto
     allow_dangerous: object = None  # written by `whatsclaw allow-dangerous`; the real unlock is a signed record
     allow_send_files: object = None  # written by `whatsclaw allow-send`; the real unlock is a signed record
+    allow_resume: object = None  # written by `whatsclaw allow-resume`; the real unlock is a signed record
     turn_timeout: int = 900      # seconds an auto or dangerous task may run before it is stopped
     danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
     keep_files_days: int = 30    # files you send (and files made for you) are deleted after this many days; 0 keeps them
@@ -175,7 +176,7 @@ def _make_agent(raw, defaults, index):
     if len(sources) != 1:
         raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
                           "(keys are never stored in config.toml itself)")
-    for key in ("allow_stream", "allow_auto", "allow_dangerous", "allow_send_files", "show_tool_calls"):
+    for key in ("allow_stream", "allow_auto", "allow_dangerous", "allow_send_files", "allow_resume", "show_tool_calls"):
         if merged.get(key) is not None and not isinstance(merged[key], bool):
             raise ConfigError(f"agent {name}: {key} must be true or false")
     limits = {}
@@ -218,7 +219,8 @@ def _make_agent(raw, defaults, index):
         system_prompt=merged.get("system_prompt") or None, tools=tools,
         stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
         allow_dangerous=merged.get("allow_dangerous"),
-        allow_send_files=merged.get("allow_send_files"), show_tool_calls=bool(merged.get("show_tool_calls")),
+        allow_send_files=merged.get("allow_send_files"), allow_resume=merged.get("allow_resume"),
+        show_tool_calls=bool(merged.get("show_tool_calls")),
         send_roots=list(roots) if roots is not None else None, turn_timeout=limits["turn_timeout"],
         danger_minutes=limits["danger_minutes"], keep_files_days=limits["keep_files_days"], models=list(listed),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options, claude_tokens=list(tokens))

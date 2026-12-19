@@ -127,7 +127,8 @@ The full list is in [Commands](docs/commands.md), and `whatsclaw --help` shows e
   and in approval mode every risky action asks you first. [Details](docs/modes.md)
 - **Dangerous mode is locked** until you unlock it yourself in a terminal. A chat message, or an agent, cannot do it.
   Sending files from your computer works only from Desktop, Documents and Downloads, unless you widen it the same way
-  (`whatsclaw allow-send`).
+  (`whatsclaw allow-send`). Carrying on a Claude session from your terminal (`!resume ID`) is locked the same way
+  (`whatsclaw allow-resume`).
 - **Agent chats are not end-to-end encrypted.** WhatsApp says so. Do not send passwords, keys or other secrets.
 - **Your WhatsApp key is a password.** Keys are never stored in `config.toml`, and never printed.
 - **It is a barrier, not a sandbox.** An approved command runs with your user's permissions. Use dangerous mode only on a

@@ -14,6 +14,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from . import claude_sessions
+
 ANSWER_RE = re.compile(r"^\s*(yes|y|ok|okay|allow|approve|no|n|reject|deny|always|a)\s*#?\s*(\d+)?\s*[.!]*\s*$", re.I)
 YES = {"yes", "y", "ok", "okay", "allow", "approve"}
 MAX_SHOWN = 2500  # characters of a command/edit shown in an approval request
@@ -40,9 +42,10 @@ HARD_DENY = [re.compile(p, re.I) for p in (
 _FILES = (r"(?:config\.toml(?:\.bak)?|guard\.key|keys(?![\w.-])|(?:agents/[^/\s'\"`]+/)?"
           r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock))")
 GUARDED = [re.compile(p) for p in (
-    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|allow-send|disallow-send|deps|doctor|run|list|help|model)\b",
+    r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|allow-send|disallow-send|allow-resume|disallow-resume|deps|doctor|run|list|help|model)\b",
     r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?[\"']?(\s|$)",   # any use of the whatsclaw program, however its arguments are written
-    r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"allow[-_]send", r"send_auth", r"guard\.key",
+    r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"allow[-_]send", r"send_auth", r"allow[-_]resume", r"resume_auth",
+    r"guard\.key", r"[/\\]\.claude[/\\]projects",
     r"\.whatsclaw/" + _FILES, r"\.whatsclaw/?(?=$|[\s;&|\"'`)])",
 )]
 SHELL_META = re.compile(r"[;&|<>`$\n\\(){}]")
@@ -101,6 +104,7 @@ class Policy:
 
     def __init__(self, allow=(), deny=(), protected=()):
         self.protected = [rx for p in protected if str(p).strip() for rx in protected_patterns(p)]
+        self.protected.append(re.compile(re.escape(os.path.abspath(claude_sessions.projects_root()).replace("\\", "/")), re.I))
         self.allow = [a.strip() for a in allow if str(a).strip()]
         self.deny = [d.strip().lower() for d in deny if str(d).strip()]
         self._always = {}  # session -> set of exact summaries the owner chose "always" for
@@ -263,7 +267,8 @@ def claude_deny_rules(home, extra=()):
     rules = ["Bash(sudo *)", "Bash(doas *)", "Bash(mkfs*)", "Bash(dd if=*)", "Bash(rm -rf /*)", "Bash(rm -rf ~*)",
              "Bash(rm -rf $HOME*)", "Bash(*| sh)", "Bash(*| bash)", "Bash(*| zsh)",
              "Bash(whatsclaw *)", "Bash(*whatsclaw allow*)", "Bash(*allow-dangerous*)", "Bash(*allow_dangerous*)",
-             "Bash(*/whatsclaw *)", "Bash(*/whatsclaw)", "Bash(*dangerous_auth*)", "Bash(*allow-send*)", "Bash(*allow_send*)", "Bash(*send_auth*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
+             "Bash(*/whatsclaw *)", "Bash(*/whatsclaw)", "Bash(*dangerous_auth*)", "Bash(*allow-send*)", "Bash(*allow_send*)", "Bash(*send_auth*)", "Bash(*allow-resume*)", "Bash(*allow_resume*)", "Bash(*resume_auth*)",
+             "Bash(*.claude/projects*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
     for target in ("config.toml*", "keys*", "agents/*/settings.json*", "agents/*/sessions.json*",
                    "agents/*/state.json*", "agents/*/audit.log*", "settings.json*", "sessions.json*", "state.json*",
                    "audit.log*"):
@@ -273,6 +278,8 @@ def claude_deny_rules(home, extra=()):
     secret = ["guard.key", "keys/**", "settings.json", "agents/*/settings.json"]
     rules += [f"{tool}({h}/{target})" for tool in ("Edit", "Write") for target in changed]
     rules += [f"Read({h}/{target})" for target in secret]
+    sessions = path(claude_sessions.projects_root())  # everything ever typed to Claude Code lives here
+    rules += [f"{tool}({sessions}/**)" for tool in ("Read", "Edit", "Write")]
     for target in ("**/.ssh/**", "**/.aws/**", "**/.gnupg/**", "**/.env", "**/.env.*"):
         rules += [f"Read({target})", f"Edit({target})", f"Write({target})"]
     rules += [f"Bash({d.strip()}*)" for d in extra if str(d).strip()]

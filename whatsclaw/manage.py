@@ -369,6 +369,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
         show("ok", f"default model: {C.effective_model(a, cfg.defaults) or 'the CLI default'}")
         _dangerous_status(a, home, show)
         _send_status(a, home, show)
+        _resume_status(a, home, show)
         if a.stt:
             if importlib.util.find_spec("faster_whisper"):
                 show("ok", "voice notes: faster-whisper installed")
@@ -443,6 +444,33 @@ but that is a best-effort filter, not a sandbox. WhatsApp chats are not end-to-e
 Only turn this on for a computer or a virtual machine you could afford to lose. It lasts
 {minutes} minutes per session, and every command is written to the agent's audit log (and sent to the chat
 when show_tool_calls is true)."""
+
+
+def _resume_status(agent, home, show):
+    s = _settings(home, agent.name)
+    valid = s.get("allow_resume") is True and guard.verify(home, agent.name, s.get("resume_auth"), purpose="allow-resume")
+    if valid:
+        show("warn", f"resuming Claude sessions from this computer is ALLOWED: the chat can list recent ones (!resume all) "
+                     f"and carry one on (!resume ID). Turn it off: whatsclaw disallow-resume {agent.name}")
+    elif s.get("allow_resume") is True or agent.allow_resume is True:
+        show("fail", "a file says resuming Claude sessions from this computer is allowed, but there is no valid unlock "
+                     "record, so it is OFF. Someone may have edited settings.json or config.toml by hand. To clear it, run: "
+                     f"whatsclaw disallow-resume {agent.name}   (then allow-resume again if you want it)")
+    else:
+        show("ok", "resuming Claude sessions from this computer: off (the chat can still resume its own sessions)")
+
+
+RESUME_WARNING = """\
+RESUME CLAUDE SESSIONS FROM THIS COMPUTER: please read this.
+
+With this on, you can type !resume all in the WhatsApp chat to list the recent Claude Code sessions on this computer
+({user}), and !resume ID to carry one on in the chat. Those sessions hold everything ever typed into Claude Code
+here, private things and any key you pasted into it, and the recap shows the end of the conversation. Anyone who can
+message this agent can do the same: someone holding your unlocked phone could read the end of your past conversations.
+WhatsApp agent chats are not end-to-end encrypted, so the recap passes through WhatsApp too.
+
+A copy of the session is made; the original is not changed. Keys and tokens are masked in a recap, but that is a
+best-effort filter, not a complete one. Agents cannot use this: only a message you type does."""
 
 
 SEND_WARNING = """\
@@ -540,6 +568,60 @@ def cmd_allow_send(args, home, out=print, ask=input, env=os.environ, stdin=None,
     out(f"\nSending files is now ALLOWED for agent {agent.name!r} ({where}).\n"
         "It works right away; no restart is needed. In WhatsApp send: !send /full/path/to/file\n"
         f"Turn it off any time with: whatsclaw disallow-send {agent.name}")
+    return 0
+
+
+def cmd_allow_resume(args, home, out=print, ask=input, env=os.environ, stdin=None, stdout=None, make_code=None):
+    """Let the chat list and attach Claude sessions from this computer. Only a person at a terminal can do this."""
+    try:
+        guard.require_human(env, stdin, stdout)
+    except guard.GuardError as e:
+        out(str(e))
+        return 2
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out, "allow-resume")
+    if agent is None:
+        return 1
+    out(RESUME_WARNING.format(user=os.environ.get("USER") or os.environ.get("USERNAME") or "your account"))
+    code = make_code() if make_code else f"{secrets.randbelow(10000):04d}"
+    out(f"\nTo allow resuming Claude sessions from this computer for agent {agent.name!r}, type this code: {code}")
+    try:
+        typed = ask("> ").strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed != code:
+        out("The code didn't match. Nothing was changed.")
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("resume_auth", guard.sign(home, agent.name, create=True, purpose="allow-resume"))
+    settings.set("allow_resume", True)
+    _audit(home, agent.name, "allow-resume", "turned ON by a person at a terminal")
+    try:
+        C.set_agent_key(home, agent.name, "allow_resume", True)
+        where = f"settings and {C.config_path(home)}"
+    except C.ConfigError as e:
+        where = f"settings only (config.toml not changed: {e})"
+    out(f"\nResuming Claude sessions from this computer is now ALLOWED for agent {agent.name!r} ({where}).\n"
+        "It works right away; no restart is needed. In WhatsApp send: !resume all   (then: !resume ID)\n"
+        f"Turn it off any time with: whatsclaw disallow-resume {agent.name}")
+    return 0
+
+
+def cmd_disallow_resume(args, home, out=print, env=os.environ):
+    """Turn it off again. Safe to run from anywhere (it only removes permission)."""
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.name, out, "disallow-resume")
+    if agent is None:
+        return 1
+    settings = _settings(home, agent.name)
+    settings.set("allow_resume", False)
+    settings.set("resume_auth", None)
+    _audit(home, agent.name, "disallow-resume", "turned OFF")
+    try:
+        C.set_agent_key(home, agent.name, "allow_resume", False)
+    except C.ConfigError:
+        pass
+    out(f"Resuming Claude sessions from this computer is turned off again for agent {agent.name!r}.")
     return 0
 
 

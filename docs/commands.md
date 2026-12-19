@@ -17,6 +17,8 @@ Every command, in two places: the terminal on the computer that runs WhatsClaw, 
 | `whatsclaw claude-token add\|list\|remove` | Add, list or remove the Claude tokens (from `claude setup-token`) an agent uses one after another, moving on when one reaches its usage limit. Adding and removing need a person at a terminal. See [Claude tokens](installation.md#claude-tokens). |
 | `whatsclaw allow-send [NAME]` | Turn on `!send PATH` for an agent: you can then pull any file off this computer into the chat. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-send [NAME]` | Turn `!send` off again. |
+| `whatsclaw allow-resume [NAME]` | Let the chat list recent Claude sessions on this computer (`!resume all`) and carry one on (`!resume ID`). You must run it yourself in a terminal; it asks you to type a code. |
+| `whatsclaw disallow-resume [NAME]` | Turn that off again. |
 | `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |
 | `whatsclaw allow-dangerous [NAME]` | Unlock `+danger` for an agent. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-dangerous [NAME]` | Lock `+danger` again. |
@@ -41,6 +43,8 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `!sessions` | list your sessions and the current one |
 | `!resume` | list your sessions, newest first, with a numbered list |
 | `!resume 2` or `!resume name` | switch to a session from the list, with a short recap (nothing is sent to the AI) |
+| `!resume all` | list recent Claude sessions on this computer (needs `whatsclaw allow-resume`) |
+| `!resume ID` | carry on one of them in the chat as a copy; add `same` to continue the session itself, or `as NAME` to name it |
 | `resume name` | the same, as plain words. It only counts when the whole message is `resume` plus an existing session name, so "resume writing my CV" is an ordinary message. |
 | `!forget name` | stop resuming a session (its history stays on disk) |
 

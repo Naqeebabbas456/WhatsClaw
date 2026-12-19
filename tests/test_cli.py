@@ -142,7 +142,8 @@ class ChatHelpTests(unittest.TestCase):
                    "!mode": "!mode", "!mode name auto": "!mode x auto", "!stream disable": "!stream disable",
                    "!model": "!model", "!model name MODEL": "!model x opus", "!models": "!models",
                    "!send /path/to/file": "!send /nope/none", "!token": "!token", "!resume": "!resume",
-                   "!resume 2 / !resume name": "!resume nope"}
+                   "!resume 2 / !resume name": "!resume nope", "!resume all": "!resume all",
+                   "!resume ID": "!resume aaaaaaaa"}
         listed = {syntax for _, syntax, _ in CHAT if syntax.startswith("!")}
         handled_by_the_bot = {"!pending", "!stop"}  # answered before the router (see test_stream_bot)
         self.assertEqual(listed - handled_by_the_bot, set(samples))
@@ -162,7 +163,8 @@ class DocsMatchTests(unittest.TestCase):
             if token:
                 self.assertIn(token, readme, syntax)
         for command in ("whatsclaw add", "whatsclaw run", "whatsclaw doctor", "whatsclaw list", "whatsclaw remove",
-                        "whatsclaw --help", "whatsclaw allow-send", "whatsclaw disallow-send", "whatsclaw deps"):
+                        "whatsclaw --help", "whatsclaw allow-send", "whatsclaw disallow-send", "whatsclaw deps",
+                        "whatsclaw allow-resume", "whatsclaw disallow-resume"):
             self.assertIn(command, readme)
 
 

@@ -41,6 +41,11 @@ MODE_ONLY_RE = re.compile(r"^!mode\s+(\+?\w+)$", re.I)
 RESUME_RE = re.compile(r"^!resume(?:\s+(.*))?$", re.I | re.S)
 PLAIN_RESUME_RE = re.compile(r"^resume\s+@?(\S+)\s*$", re.I)  # "resume work": only when that is the whole message
 RESUME_LIST = 10
+RESUME_ALL = 8
+SESSION_NAME_RE = re.compile(r"^[a-z0-9_-]{1,30}$")
+RESUME_USAGE = "Usage: !resume (the list), !resume 2, !resume NAME, !resume ID, !resume ID same, !resume ID as NAME"
+RESUME_OFF = ("Resuming a Claude session from this computer is turned off. To turn it on, run this yourself in a terminal "
+              "on that computer: whatsclaw allow-resume {name}")
 CONFIRM_SECONDS = 300
 PLAN_SECONDS = 3600
 GO = ("go", "go ahead", "run it", "do it")
@@ -121,7 +126,8 @@ class Router:
     def __init__(self, store, backend, workspaces, about=None, stream_enabled=False, stream_locked=True,
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
                  on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None,
-                 send_allowed=None, send_audit=None, protected=(), send_roots=None, claude_root=None):
+                 send_allowed=None, send_audit=None, protected=(), send_roots=None, claude_root=None,
+                 resume_allowed=None, resume_audit=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -139,6 +145,8 @@ class Router:
         self.send_roots = send_roots  # the folders !send may read from without the switch (None: Desktop, Documents, Downloads)
         self.clock = clock
         self.claude_root = claude_root  # where Claude Code keeps its sessions (None: the usual place)
+        self.resume_allowed = resume_allowed or (lambda: False)  # only `whatsclaw allow-resume` can make this true
+        self.resume_audit = resume_audit or (lambda session, action, outcome: None)
         self._listed = []  # the session names the last !resume list showed, so "!resume 2" means the same one
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
@@ -521,16 +529,18 @@ class Router:
                 return word
         return None
 
-    def _ago(self, name):
-        at = self.store.used_at(name)
-        if at is None:
-            return "a while ago"
-        seconds = max(0, self.clock() - at)
+    @staticmethod
+    def _since(seconds):
+        seconds = max(0, seconds)
         for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
             if seconds >= size:
                 n = int(seconds // size)
                 return f"{n} {unit}{'' if n == 1 else 's'} ago"
         return "just now"
+
+    def _ago(self, name):
+        at = self.store.used_at(name)
+        return "a while ago" if at is None else self._since(self.clock() - at)
 
     def _saved_turn(self, name):
         """(last question, last answer) WhatsClaw saved for a session, or None."""
@@ -591,10 +601,16 @@ class Router:
         parts = arg.split()
         target = parts[0].lstrip("@")
         key = target.lower()
-        if len(parts) > 1:
-            return Reply("Usage: !resume (to list), !resume 2, !resume NAME")
-        if self.store.get(key) is not None or key in self.store.known_names():
+        extra = parts[1:]
+        is_name = self.store.get(key) is not None or key in self.store.known_names()
+        if cs.looks_like_id(key) and not is_name:  # a session named like hex digits is a name first
+            return self._resume_id(key, extra)
+        if extra:
+            return Reply(RESUME_USAGE)
+        if is_name:
             return self._switch_to(key)
+        if key == "all":
+            return self._resume_all()
         if key.isdigit():
             number = int(key)
             if not self._listed:
@@ -602,13 +618,112 @@ class Router:
             if not 1 <= number <= len(self._listed):
                 return Reply(f"There is no number {number} in the list (1 to {len(self._listed)}). Send !resume to see it again.")
             return self._switch_to(self._listed[number - 1])
-        if cs.looks_like_id(key):  # a session id: one of ours, or (step 4) one from the computer
-            mine = [n for n in self.store.names() if (self.store.get(n) or {}).get("id", "").startswith(key)
-                    and len(key) >= cs.MIN_PREFIX]
-            if len(mine) == 1:
-                return self._switch_to(mine[0])
         names = ", ".join("@" + n for n in self.store.names()) or "none yet"
-        return Reply(f"I don't know a session called {target!r}. Your sessions: {names}. Send !resume for the list.")
+        hint = (f" (A Claude session id needs at least {cs.MIN_PREFIX} characters.)"
+                if re.fullmatch(r"[0-9a-f-]{3,}", key) else "")
+        return Reply(f"I don't know a session called {target!r}. Your sessions: {names}. Send !resume for the list.{hint}")
+
+    def _outside_unavailable(self):
+        """A reply when this agent can't list or attach Claude sessions from the computer, else None."""
+        if not getattr(self.backend, "resume_by_id", False):
+            return Reply(f"The {self.backend.name} backend can't carry on a session from its id. "
+                         "Send !resume to list your sessions here, and !resume NAME to switch to one.")
+        if not self.resume_allowed():
+            return Reply(RESUME_OFF.format(name=self.agent_name or "NAME"))
+        return None
+
+    def _resume_all(self):
+        refused = self._outside_unavailable()
+        if refused:
+            return refused
+        infos = cs.recent(self.claude_root or cs.projects_root(), RESUME_ALL)
+        self.resume_audit("-", "listed Claude sessions on this computer", f"{len(infos)} shown")
+        if not infos:
+            return Reply("I found no Claude sessions on this computer.")
+        lines = ["Claude sessions on this computer, newest first:"]
+        for info in infos:
+            d = cs.describe(info, cs.LIST_TAIL_BYTES)
+            label = cs.snippet(d["title"] or d["last_user"] or "(no preview)", 60)
+            where = f" in {d['folder']}" if d["folder"] else ""
+            lines.append(f"{info.id[:8]}: {label}{where}, {self._since(self.clock() - info.mtime)}")
+        lines.append("\nCarry one on with !resume ID (8 characters are enough). The original is not changed.")
+        return Reply("\n".join(lines))
+
+    def _new_session_name(self, wanted, sid):
+        """(name, error): the name an attached session gets. A name you ask for must be free; an automatic one is made free."""
+        used = set(self.store.known_names())
+        if wanted:
+            if not SESSION_NAME_RE.match(wanted):
+                return None, "A session name can use letters, numbers, - and _ (up to 30 characters)."
+            if wanted in used or wanted == "all" or wanted.isdigit():
+                return None, f"There is already a session called @{wanted}, or the name can't be used. Pick another name after 'as'."
+            return wanted, None
+        base = f"resumed-{sid[:6]}"
+        name, n = base, 1
+        while name in used:
+            n += 1
+            name = f"{base}-{n}"
+        return name, None
+
+    def _resume_id(self, key, extra):
+        same, wanted, words = False, None, list(extra)
+        while words:
+            word = words.pop(0).lower()
+            if word == "same":
+                same = True
+            elif word == "as" and words:
+                wanted = words.pop(0).lstrip("@").lower()
+            else:
+                return Reply(RESUME_USAGE)
+        if len(key) < cs.MIN_PREFIX:
+            return Reply(f"Give at least {cs.MIN_PREFIX} characters of the session id, or a session name from !resume.")
+        mine = [n for n in self.store.names() if (self.store.get(n) or {}).get("id", "").startswith(key)]
+        if len(mine) == 1:
+            if extra:
+                return Reply(f"That is your session @{mine[0]}. Send !resume {mine[0]} to switch to it.")
+            return self._switch_to(mine[0])
+        if len(mine) > 1:
+            return Reply("That start matches several of your sessions: " + ", ".join("@" + n for n in mine) + ". Use a name.")
+        refused = self._outside_unavailable()
+        if refused:
+            return refused
+        found = cs.find(key, self.claude_root or cs.projects_root())
+        if not found:
+            return Reply("I can't find a Claude session on this computer that starts with that. "
+                         "Send !resume all to see the recent ones.")
+        if len(found) > 1:
+            lines = ["That matches several Claude sessions. Send more of the id:"]
+            for info in found[:5]:
+                d = cs.describe(info, cs.LIST_TAIL_BYTES)
+                lines.append(f"{info.id[:12]}: {cs.snippet(d['title'] or d['last_user'] or '(no preview)', 50)}, "
+                             f"{self._since(self.clock() - info.mtime)}")
+            return Reply("\n".join(lines))
+        info = found[0]
+        name, error = self._new_session_name(wanted, info.id)
+        if error:
+            return Reply(error)
+        new_id = info.id if same else str(uuid.uuid4())
+        self.store.put(name, self.backend.name, new_id, fork_of=None if same else info.id)
+        self.store.set_mode(name, CHAT)
+        self.resume_audit(name, f"attached Claude session {info.id[:8]} ({'continued' if same else 'copied'})", "ok")
+        d = cs.describe(info)
+        lines = [f"Carried on the Claude session {info.id[:8]} as @{name} "
+                 + ("(the same session: new messages are added to it)." if same else "(a copy: the original is not changed)."),
+                 "It starts in chat mode (no tools). Send +default to let it work with your approval."]
+        if d["title"]:
+            lines.append(f"Title: {d['title']}")
+        if d["last_user"]:
+            lines.append(f"Last question: {d['last_user']}")
+        if d["last_assistant"]:
+            lines.append(f"Last answer: {d['last_assistant']}")
+        notes = []
+        if d["folder"]:
+            notes.append(f"it began in the folder '{d['folder']}', but here it works in its own WhatsClaw folder")
+        if cs.is_long(info):
+            notes.append("it is a long conversation, so replies will use more of your Claude limit")
+        if notes:
+            lines.append("Note: " + "; ".join(notes) + ".")
+        return Reply("\n".join(lines))
 
     def _ask(self, name, body, attachments, io=None, mode=CHAT, model=None):
         sess = self.store.get(name)
@@ -641,10 +756,13 @@ class Router:
         # (removed, or made under another account) the conversation starts again with the last messages.
         memo = History(os.path.join(work, "history.json")) if history is None and getattr(self.backend, "keeps_history", False) else None
 
+        fork = sess.get("fork_of") if sess else None  # the first turn of an attached session is a copy of an older one
+
         def go(text_in, session):
+            extra = {"fork_from": fork} if fork and session is not None and session == sid else {}
             if io is None:
                 return self.backend.ask(text_in, None if history else session, label=f"whatsclaw-{name}",
-                                        attachments=moved, workdir=work, **self._model_args(name, model))
+                                        attachments=moved, workdir=work, **self._model_args(name, model), **extra)
             spec = MODES[mode]
             io.visible = spec.visible
 
@@ -662,7 +780,7 @@ class Router:
                 return self.backend.ask_stream(
                     text_in, session, label=f"whatsclaw-{name}", attachments=moved, workdir=work,
                     decide=lambda tool, tool_input: io.decide(name, tool, tool_input), progress=progress,
-                    handle=io.handle, mode=mode, deny_rules=self.deny_rules, **self._model_args(name, model))
+                    handle=io.handle, mode=mode, deny_rules=self.deny_rules, **self._model_args(name, model), **extra)
             finally:
                 if timer:
                     timer.cancel()

@@ -43,6 +43,29 @@ file and history checks on every push and pull request (`.github/workflows/secre
 `claude setup-token`), then remove it from the history (for example with `git filter-repo`) and force-push. Anyone who
 already cloned or forked the repository may still have it, which is why the new key matters more than the cleanup.
 
+# Resuming Claude sessions from your computer
+
+`!resume` and `!resume NAME` only touch sessions WhatsClaw made, so they are always on. Carrying on a session you
+started yourself in a terminal (`!resume all`, `!resume ID`) is off until you run `whatsclaw allow-resume` yourself.
+
+Why it is a switch: Claude Code keeps every conversation you have in it under `~/.claude/projects`, including private
+things and any key you ever pasted. A recap shows the end of one, and agent chats are not end-to-end encrypted. With
+the switch off, a stranger holding your unlocked phone can't browse them.
+
+- **Only you can turn it on.** `whatsclaw allow-resume` refuses unless it runs at a real terminal, outside any agent,
+  and asks you to type a code. The setting carries a signature that only this computer can make, so editing
+  `settings.json` or `config.toml` by hand unlocks nothing (`whatsclaw doctor` says so). `whatsclaw disallow-resume`
+  turns it off from anywhere.
+- **Agents are kept out.** An agent can't run `allow-resume`, and its file tools and commands are refused for
+  Claude's own session folder, so it can't read old conversations itself.
+- **A copy, not the original.** `!resume ID` forks the session: your terminal session is not changed, and the two can't
+  write to one file at once. `!resume ID same` continues the original instead.
+- **Starts with no tools.** A carried-on session is in chat mode until you pick a mode with `+default`, `+plan` and so on.
+- **Strict ids.** Only a whole id, or its first 8 characters or more, is looked up, by listing Claude's session folder.
+  Nothing you type is used as a path, and links are ignored. Every list and attach is written to `audit.log`.
+- **Recaps hide keys.** Text shaped like a key or token is replaced with `[hidden]`. That is a best-effort filter, not a
+  complete one.
+
 # Claude subscription note
 `claude-cli` runs the unmodified `claude` CLI signed in as you, for personal use.
 Anthropic's terms do not allow routing other people's requests through subscription

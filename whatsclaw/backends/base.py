@@ -61,6 +61,7 @@ class Backend:
     can_restrict_tools = True
     streaming = False
     model_switch = False  # ask() and ask_stream() accept model= and effort=, so a session can pick its own model
+    resume_by_id = False  # a chat can attach a session made outside WhatsClaw (!resume ID); ask() then accepts fork_from=
     keeps_history = False  # WhatsClaw saves the chat so a lost session can be started again with the recent turns
 
     def take_notice(self):

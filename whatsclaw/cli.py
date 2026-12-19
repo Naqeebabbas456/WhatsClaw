@@ -179,6 +179,20 @@ def build_parser(home=None):
     unsnd.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
     unsnd.set_defaults(func=lambda args, home: manage.cmd_disallow_send(args, home))
 
+    rsm = sub.add_parser("allow-resume", formatter_class=raw,
+                         help="let the chat list and carry on Claude sessions from this computer (you must run this yourself)",
+                         description="Turn on '!resume all' and '!resume ID' in the WhatsApp chat for an agent: the chat can then list the\n"
+                                     "recent Claude Code sessions on this computer and carry one on (a copy; the original is not changed).\n"
+                                     "The chat can always resume its own sessions without this. You must run this yourself in a terminal\n"
+                                     "and type back a code. Turn it off with disallow-resume.",
+                         epilog="Examples:\n  whatsclaw allow-resume\n  whatsclaw allow-resume work")
+    rsm.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    rsm.set_defaults(func=lambda args, home: manage.cmd_allow_resume(args, home))
+
+    unrsm = sub.add_parser("disallow-resume", help="turn '!resume all' and '!resume ID' off again for an agent")
+    unrsm.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    unrsm.set_defaults(func=lambda args, home: manage.cmd_disallow_resume(args, home))
+
     tok = sub.add_parser("claude-token", formatter_class=raw,
                          help="add, list or remove the Claude tokens an agent uses one after another",
                          description="Claude tokens (from 'claude setup-token') for a claude-cli agent. They are used in order: when\n"

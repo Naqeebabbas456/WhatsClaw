@@ -13,6 +13,8 @@ CHAT = [
     ("Sessions", "!resume", "list your sessions, newest first, with a numbered list"),
     ("Sessions", "!resume 2 / !resume name", "switch to a session from the list, with a short recap (nothing is sent to the AI)"),
     ("Sessions", "resume name", "the same, as plain words (only when the whole message is resume plus a session name)"),
+    ("Sessions", "!resume all", "list recent Claude sessions on the computer (after whatsclaw allow-resume)"),
+    ("Sessions", "!resume ID", "carry on one of them in the chat as a copy (add 'same' to continue it itself, 'as NAME' to name it)"),
     ("Sessions", "!forget name", "stop resuming a session (its history stays on disk)"),
     ("Files and voice", "photo / file / voice note", "send it with a caption saying what to do (or send it first, then say)"),
     ("Files and voice", "PDF, Word, Excel, PowerPoint...", "I read them; ask for changes and I send back an edited copy"),

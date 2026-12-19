@@ -50,6 +50,7 @@ class ClaudeCLIBackend(Backend):
     streaming = True
     model_switch = True
     keeps_history = True
+    resume_by_id = True
 
     def __init__(self, system, cwd, binary="claude", timeout=180, model=None, tools="read", add_dirs=(),
                  claude_pool=None):
@@ -230,14 +231,23 @@ class ClaudeCLIBackend(Backend):
             return result
         raise self._all_limited()
 
-    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None):
+    def _resume_flags(self, session_id, fork_from):
+        """--resume (or a fork of an older session, whose copy gets session_id) and the account-switch flag."""
+        if fork_from:
+            flags = ["--resume", fork_from, "--fork-session", "--session-id", session_id]
+        else:
+            flags = ["--resume", session_id]
+        if self.pool is not None and self._can_switch_accounts():
+            flags += ["--allow-account-switch"]  # a session started under another token or login still continues
+        return flags
+
+    def ask(self, text, session_id=None, label=None, attachments=(), workdir=None, model=None, effort=None,
+            fork_from=None):
         cmd = [*command(self.binary), "-p", "--tools", "Read" if self.tools == "read" else "",
                "--system-prompt-file", self.prompt_file, "--disable-slash-commands"]
         cmd += self._model_flags(model, effort)
         if session_id:
-            cmd += ["--resume", session_id]
-            if self.pool is not None and self._can_switch_accounts():
-                cmd += ["--allow-account-switch"]  # a session started under another token still continues
+            cmd += self._resume_flags(session_id, fork_from)
         else:
             session_id = str(uuid.uuid4())
             cmd += ["--session-id", session_id]
@@ -261,7 +271,7 @@ class ClaudeCLIBackend(Backend):
 
     def ask_stream(self, text, session_id=None, label=None, attachments=(), workdir=None,
                    decide=None, progress=None, handle=None, mode="default", deny_rules=(), model=None,
-                   effort=None):
+                   effort=None, fork_from=None):
         """Run one turn with tools on. Claude Code pauses at every action that needs permission and asks us over
         its streaming protocol (a can_use_tool request); we answer through ``decide``. User and project settings
         are not loaded, so nobody's saved "always allow" rules can approve something behind the owner's back."""
@@ -275,9 +285,7 @@ class ClaudeCLIBackend(Backend):
         for d in self.add_dirs:
             cmd += ["--add-dir", os.path.expanduser(d)]
         if session_id:
-            cmd += ["--resume", session_id]
-            if self.pool is not None and self._can_switch_accounts():
-                cmd += ["--allow-account-switch"]
+            cmd += self._resume_flags(session_id, fork_from)
         else:
             session_id = str(uuid.uuid4())
             cmd += ["--session-id", session_id]
