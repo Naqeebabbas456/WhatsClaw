@@ -22,16 +22,30 @@ def command(binary):
     return [shutil.which(binary) or binary]
 
 
-def agent_env():
-    """The environment for every program an agent starts. WHATSCLAW_AGENT lets `whatsclaw allow-dangerous`
-    see that it was started by an agent, and refuse."""
-    return {**os.environ, "WHATSCLAW_AGENT": "1"}
+# Names of variables that hold WhatsClaw's own secrets (a WhatsApp key given through the environment, a Claude
+# token). WhatsClaw registers them as it starts; no program an agent starts can see them.
+HIDE_ENV = set()
 
 
-def run(cmd, input_text, cwd, timeout):
+def hide_env(*names):
+    HIDE_ENV.update(n.upper() for n in names if n)
+
+
+def agent_env(extra=None, drop=()):
+    """The environment for every program an agent starts, without WhatsClaw's own secrets. WHATSCLAW_AGENT lets
+    `whatsclaw allow-dangerous` see that it was started by an agent, and refuse. ``extra`` adds variables and
+    ``drop`` removes more."""
+    hidden = HIDE_ENV | {n.upper() for n in drop}
+    env = {k: v for k, v in os.environ.items() if k.upper() not in hidden}
+    env["WHATSCLAW_AGENT"] = "1"
+    env.update(extra or {})
+    return env
+
+
+def run(cmd, input_text, cwd, timeout, env=None):
     """subprocess.run with UTF-8 in and out (Windows defaults to a legacy code page)."""
     return subprocess.run(cmd, input=input_text, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout, cwd=cwd, env=agent_env())
+                          errors="replace", timeout=timeout, cwd=cwd, env=env if env is not None else agent_env())
 
 
 def find_binary(binary):

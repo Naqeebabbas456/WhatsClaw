@@ -4,10 +4,11 @@ import os
 import sys
 import threading
 
-from . import guard
+from . import claude_tokens, guard
 from .approvals import Audit, Broker, Gatekeeper, Policy, claude_deny_rules
 from .backends import make_backend
 from .bot import Bot
+from .compat import hide_env
 from .config import agent_dir, config_path, effective_model, load_config, resolve_token
 from .prompt import build_system
 from .retention import purge
@@ -70,13 +71,62 @@ class ModelDefault:
         return self.value
 
 
+class TokenSpecs:
+    """The agent's claude_tokens list, read again from config.toml whenever that file changes, so a token added with
+    `whatsclaw claude-token add` is used from the next message without a restart."""
+
+    def __init__(self, home, agent, env=os.environ):
+        self.home, self.name, self.env = home, agent.name, env
+        self.value = list(agent.claude_tokens)
+        self.stamp = self._stamp()
+
+    def _stamp(self):
+        try:
+            return os.stat(config_path(self.home)).st_mtime_ns
+        except OSError:
+            return None
+
+    def __call__(self):
+        stamp = self._stamp()
+        if stamp != self.stamp:
+            self.stamp = stamp
+            try:
+                self.value = list(load_config(self.home, self.env).agent(self.name).claude_tokens)
+            except Exception:  # noqa: BLE001  (a half-saved file: keep the last good list)
+                pass
+        return self.value
+
+
+def make_token_pool(agent, home, env=os.environ):
+    """The agent's Claude token pool, or None when it has no claude_tokens (it then uses the signed-in login)."""
+    if agent.backend != "claude-cli" or not agent.claude_tokens:
+        return None
+    return claude_tokens.TokenPool(TokenSpecs(home, agent, env), os.path.join(agent_dir(home, agent.name), "claude-tokens.json"),
+                                   env=env, agent=agent.name)
+
+
+def hide_secrets(agent, env=os.environ):
+    """Keep this agent's own secrets out of every program an agent starts."""
+    names = [agent.token_env]
+    for spec in agent.claude_tokens:
+        kind, rest = claude_tokens.parse_spec(spec)
+        if kind == "env":
+            names.append(rest)
+    hide_env(*names)
+
+
 def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None, about=None, **bot_options):
     """`bot_options` (log, limiter, stop) are passed straight to Bot."""
     data = agent_dir(home, agent.name)
     os.makedirs(data, exist_ok=True)
     token = resolve_token(agent, env, warn)
+    hide_secrets(agent, env)
+    options = dict(agent.options)
+    pool = make_token_pool(agent, home, env)
+    if pool is not None:
+        options["claude_pool"] = pool
     backend = make_backend(agent.backend, build_system(agent.system_prompt), data, model=effective_model(agent, defaults),
-                           tools=agent.tools, options=agent.options)
+                           tools=agent.tools, options=options)
     if agent.tools == "none" and not backend.can_restrict_tools and warn:
         warn(f"tools = 'none' cannot be enforced by the {backend.name} backend.")
     workspaces = os.path.join(data, "workspaces")

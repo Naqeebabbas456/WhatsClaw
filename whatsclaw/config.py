@@ -20,7 +20,7 @@ import re
 import stat
 from dataclasses import dataclass, field
 
-from . import models
+from . import claude_tokens, models
 
 try:  # Python 3.11+
     import tomllib
@@ -41,7 +41,7 @@ KEYRING_SERVICE = "whatsclaw"
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
               "allow_auto", "allow_dangerous", "allow_send_files", "send_roots", "turn_timeout", "danger_minutes", "models", "keep_files_days",
-              "show_tool_calls")
+              "show_tool_calls", "claude_tokens")
 INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days", "send_roots", "show_tool_calls")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
@@ -74,6 +74,7 @@ class AgentConfig:
     show_tool_calls: bool = False  # true: also send a line for each action a stream task takes (it is always in audit.log)
     send_roots: object = None  # folders !send may read from without `whatsclaw allow-send`; None: the default three; []: none
     models: list = field(default_factory=list)  # model names a chat may pick with +model (empty: the Claude aliases)
+    claude_tokens: list = field(default_factory=list)  # "env:NAME" / "file:PATH" Claude tokens, tried in order (claude-cli only)
     approval_timeout: int = 600  # seconds to wait for yes/no before treating it as "no"
     allow: list = field(default_factory=list)  # Bash commands that run without asking (whole words from the start)
     deny: list = field(default_factory=list)   # text that blocks an action outright
@@ -202,6 +203,13 @@ def _make_agent(raw, defaults, index):
     if not isinstance(listed, list) or not all(isinstance(m, str) and m.strip() and not any(c.isspace() for c in m)
                                                 for m in listed):
         raise ConfigError(f"agent {name}: models must be a list of model names, for example models = [\"sonnet\", \"opus\"]")
+    tokens = raw.get("claude_tokens", [])  # per agent only: tokens are never shared through [defaults]
+    try:
+        claude_tokens.check_specs(tokens)
+    except ValueError as e:
+        raise ConfigError(f"agent {name}: {e}") from None
+    if tokens and str(merged.get("backend", "claude-cli")) != "claude-cli":
+        raise ConfigError(f"agent {name}: claude_tokens only works with the claude-cli backend")
     options = {k: v for k, v in merged.items() if k not in AGENT_KEYS}
     return AgentConfig(
         name=name, backend=str(merged.get("backend", "claude-cli")), account=str(merged.get("account", "")),
@@ -213,7 +221,7 @@ def _make_agent(raw, defaults, index):
         allow_send_files=merged.get("allow_send_files"), show_tool_calls=bool(merged.get("show_tool_calls")),
         send_roots=list(roots) if roots is not None else None, turn_timeout=limits["turn_timeout"],
         danger_minutes=limits["danger_minutes"], keep_files_days=limits["keep_files_days"], models=list(listed),
-        approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options)
+        approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options, claude_tokens=list(tokens))
 
 
 def _warnings(agents):

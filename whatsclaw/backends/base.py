@@ -2,6 +2,24 @@ class BackendError(RuntimeError):
     """A backend could not produce a reply."""
 
 
+class FriendlyError(BackendError):
+    """A failure whose message is written for the user and is safe to show in the chat (no keys, no raw output)."""
+
+    friendly = True
+
+
+class SessionLost(BackendError):
+    """The saved session can't be continued (it was removed, or belongs to another account)."""
+
+
+class AllTokensLimited(FriendlyError):
+    """Every Claude token of the agent is at its usage limit (or rejected). ``until`` is when the first returns."""
+
+    def __init__(self, message, until=None):
+        super().__init__(message)
+        self.until = until
+
+
 class TurnHandle:
     """Lets another thread cancel a running streamed turn (for !stop)."""
 
@@ -43,6 +61,15 @@ class Backend:
     can_restrict_tools = True
     streaming = False
     model_switch = False  # ask() and ask_stream() accept model= and effort=, so a session can pick its own model
+    keeps_history = False  # WhatsClaw saves the chat so a lost session can be started again with the recent turns
+
+    def take_notice(self):
+        """A one-line note about something that happened during the last turn (for example a token switch), or ""."""
+        return ""
+
+    def token_status(self):
+        """Lines describing the Claude tokens in use, or None when the backend has no such thing."""
+        return None
 
     def supports_images(self):
         return False
