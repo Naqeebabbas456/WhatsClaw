@@ -1,0 +1,96 @@
+# Commands
+
+[← Back to the README](../README.md#documentation)
+
+Every command, in two places: the terminal on the computer that runs WhatsClaw, and the WhatsApp chat.
+
+## In the terminal
+
+| Command | What it does |
+|---|---|
+| `whatsclaw add` | Add an agent. Tests the key, refuses a rejected key, a duplicate name or a key another agent already uses. |
+| `whatsclaw list` | Agents, account, backend, key source, whether each is running, and session counts. |
+| `whatsclaw remove NAME` | Remove an agent. Its saved key and data are deleted only if you ask (`--delete-key`, `--delete-data`). |
+| `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
+| `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
+| `whatsclaw deps [TOOL...] [--install] [--languages]` | Shows LibreOffice, Tesseract and Poppler, and the preferred install commands for this OS (Homebrew, apt/dnf/pacman/zypper, winget or Chocolatey). `--install` runs them after you confirm, and only a human at a terminal can use it. |
+| `whatsclaw allow-send [NAME]` | Turn on `!send PATH` for an agent: you can then pull any file off this computer into the chat. You must run it yourself in a terminal; it asks you to type a code. |
+| `whatsclaw disallow-send [NAME]` | Turn `!send` off again. |
+| `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |
+| `whatsclaw allow-dangerous [NAME]` | Unlock `+danger` for an agent. You must run it yourself in a terminal; it asks you to type a code. |
+| `whatsclaw disallow-dangerous [NAME]` | Lock `+danger` again. |
+| `whatsclaw --help` | Every terminal command, the agent types you can add, and every WhatsApp command. `whatsclaw COMMAND --help` shows one command's options. |
+| `whatsclaw help [chat\|agents\|modes]` | The same, or just one part: the WhatsApp commands, the agent types or the permission modes. |
+| `whatsclaw --version` | The installed version. |
+
+Running `whatsclaw` with no arguments starts your agents; if nothing is set up yet (a fresh download), it shows the
+help and tells you to start with `whatsclaw add`.
+
+## In the WhatsApp chat
+
+Send these to your agent. `whatsclaw help chat` prints the same list in the terminal, and `!help` sends it to the chat.
+
+**Sessions**
+
+| Send | What it does |
+|---|---|
+| `@name message` | use (or create) the session called name |
+| `message` | continue the session you used last |
+| `@name` | switch to a session without sending a message |
+| `!sessions` | list your sessions and the current one |
+| `!forget name` | stop resuming a session (its history stays on disk) |
+
+**Files and voice**
+
+| Send | What it does |
+|---|---|
+| `photo / file / voice note` | send it with a caption saying what to do (or send it first, then say) |
+| `PDF, Word, Excel, PowerPoint...` | I read them; ask for changes and I send back an edited copy |
+| `!send /path/to/file` | send me a file from the computer (a full path or just its name; Desktop, Documents and Downloads, any folder after whatsclaw allow-send) |
+
+**Modes**
+
+| Send | What it does |
+|---|---|
+| `+chat` | no tools, plain chat (every new session starts here) |
+| `+default / +ask / +stream` | approval mode: every risky action asks you first |
+| `+plan` | only explore and write a plan; reply yes to carry it out |
+| `+edits` | file edits go through, commands still ask |
+| `+auto` | Claude decides what is safe; nothing asks you (asks you to confirm once) |
+| `+danger` | no permission checks; locked until you run whatsclaw allow-dangerous |
+| `@name +mode message` | start or switch the session called name in that mode |
+| `!mode` | show this session's mode |
+| `!mode name auto` | set a session's mode (chat, default, plan, edits, auto, danger) |
+| `!stream disable` | turn every tool mode off for the whole agent |
+
+**Approvals**
+
+| Send | What it does |
+|---|---|
+| `yes / y / ok` | allow the action the agent is asking about |
+| `no / n` | reject it; the agent stops and waits for your next instruction |
+| `always` | allow it, and that exact command again in this session |
+| `y3 / n3 / a3` | the same three answers, naming request number 3 |
+| `!pending` | show the request waiting for your answer |
+| `!stop` | cancel the running task |
+
+**Models**
+
+| Send | What it does |
+|---|---|
+| `+model NAME` | use haiku, sonnet, opus or fable for this session (sonnet is the default) |
+| `@name +model NAME message` | the same for the session called name, and send a message |
+| `+model default` | go back to the default model |
+| `+effort LEVEL` | how hard it thinks: low, medium, high, xhigh or max (claude-cli only) |
+| `!model` | show this session's model and effort |
+| `!model name MODEL` | set another session's model |
+| `!models` | list the models you can pick and the default |
+
+**Info**
+
+| Send | What it does |
+|---|---|
+| `!agents` | list the agents running on this computer |
+| `!help` | show this list |
+
+More on [permission modes and approvals](modes.md), [files](files.md) and [models](models.md).

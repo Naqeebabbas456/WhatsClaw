@@ -16,6 +16,12 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
 - `config.py` and `manage.py` are `config.toml` and the terminal commands. `commands.py` is the one list behind `--help` and `!help`.
 
+## Documentation
+
+`README.md` is a short front page (quick start, a cheat sheet, links). The detail lives in `docs/` (installation,
+commands, modes, files, models, configuration, security, troubleshooting). When behaviour changes, update the page that
+describes it. `tests/test_docs.py` fails on a broken link, and `tests/test_cli.py` fails if a chat command is undocumented.
+
 ## Rules for changes
 
 - Add tests for every change and keep the suite green. Prefer the standard library; a new dependency needs a reason.

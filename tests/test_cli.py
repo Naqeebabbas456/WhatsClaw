@@ -1,5 +1,6 @@
 import contextlib
 import io
+import glob
 import os
 import shutil
 import tempfile
@@ -151,8 +152,10 @@ class ChatHelpTests(unittest.TestCase):
 
 class DocsMatchTests(unittest.TestCase):
     def test_readme_mentions_every_chat_command(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
-            readme = f.read()
+        readme = ""  # the README and every page in docs/ count as the documentation
+        for path in [os.path.join(ROOT, "README.md")] + sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
+            with open(path, encoding="utf-8") as f:
+                readme += f.read() + "\n"
         for _, syntax, _ in CHAT:
             token = syntax.split(" / ")[0].split()[0] if syntax.startswith(("!", "+", "@")) else None
             if token:
