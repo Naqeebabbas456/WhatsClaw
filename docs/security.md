@@ -11,6 +11,38 @@
   files from people you don't trust. Files are stored in `~/.whatsclaw/agents/<agent>/workspaces/` until
   `keep_files_days` removes them.
 
+# Checking for leaked secrets
+The repository has its own checker, `scripts/check_secrets.py` (standard library only; needs Python and git):
+
+```
+python scripts/check_secrets.py              # the files in the working tree
+python scripts/check_secrets.py --staged     # only what is about to be committed
+python scripts/check_secrets.py --history    # every line ever added, in every commit and branch
+python scripts/check_secrets.py --install-hook   # run --staged before every commit
+```
+
+It looks for three things, and exits 1 if it finds any:
+
+- **Key-shaped text:** Anthropic, OpenAI, GitHub, AWS, Slack, Google and Stripe keys, private keys, and `api_key = "..."` style
+  assignments. Obvious placeholders (`AAAA...`, `abcdefg...`, "your-key-here") and names like `token_env = "MY_KEY"` are skipped.
+- **Files that should never be committed:** `.env`, `*.key`, `*.token`, `*.pem`, `sessions.json`, `settings.json`, `guard.key`,
+  `audit.log`, anything in a `keys/` or `.ssh/` folder (`.env.example` is fine).
+- **Your own secrets, by value:** every environment variable named like `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`, and every
+  file in `~/.whatsclaw/keys/`, is searched for in the repository. This catches a real key that was pasted in as an
+  ordinary-looking string. Use `--no-env` to skip it. Values are never printed.
+
+A secret is never printed: only the kind, the file and line, and the first few characters of key-shaped text. A harmless
+example can be accepted with `secret-scan: allow` on its line, or by listing the file in `.secretscan-ignore`. A personal
+home folder in a path is only a warning (`--strict` makes it fail).
+
+`--install-hook` makes git run the staged check before every commit (it sets `core.hooksPath` to `.githooks`); a commit
+with a secret is refused, and `git commit --no-verify` skips the check when you are sure. GitHub Actions also runs the
+file and history checks on every push and pull request (`.github/workflows/secrets.yml`).
+
+**If a real secret was committed:** treat it as exposed. Make a new key first (WhatsApp: Chat info > API key; Claude:
+`claude setup-token`), then remove it from the history (for example with `git filter-repo`) and force-push. Anyone who
+already cloned or forked the repository may still have it, which is why the new key matters more than the cleanup.
+
 # Claude subscription note
 `claude-cli` runs the unmodified `claude` CLI signed in as you, for personal use.
 Anthropic's terms do not allow routing other people's requests through subscription

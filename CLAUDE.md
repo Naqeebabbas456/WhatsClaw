@@ -8,6 +8,8 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - Run all tests: `.venv/bin/python -W ignore -m unittest -q` (about 680 tests, 15 seconds). Run them before every commit.
 - Start the bridge: `.venv/bin/whatsclaw run`
 - Check a setup: `.venv/bin/whatsclaw doctor --online`
+- Look for leaked secrets: `python3 scripts/check_secrets.py` (add `--history` for old commits). `--install-hook` runs it before every
+  commit. A test runs it on this repository, so a committed key fails the suite.
 
 ## Where things are
 
