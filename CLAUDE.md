@@ -5,17 +5,21 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 
 ## Commands
 
-- Run all tests: `.venv/bin/python -W ignore -m unittest -q` (about 680 tests, 15 seconds). Run them before every commit.
+- Run all tests: `.venv/bin/python -W ignore -m unittest -q` (about 870 tests, 15 seconds). Run them before every commit.
 - Start the bridge: `.venv/bin/whatsclaw run`
 - Check a setup: `.venv/bin/whatsclaw doctor --online`
 - Look for leaked secrets: `python3 scripts/check_secrets.py` (add `--history` for old commits). `--install-hook` runs it before every
   commit. A test runs it on this repository, so a committed key fails the suite.
+- Check `!resume ID` against the real `claude` (uses your login, a few tiny requests, cleans up after itself):
+  `python3 scripts/live_check_resume.py`
 
 ## Where things are
 
 - `whatsclaw/bot.py` receives messages and sends replies. `router.py` decides what a message means (`@name`, `!command`, `+mode`).
 - `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
+- `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)
+  for `!resume`. Anything that unlocks reading them (`allow-resume`) is human-only, like `allow-send`.
 - `config.py` and `manage.py` are `config.toml` and the terminal commands. `commands.py` is the one list behind `--help` and `!help`.
 
 ## Documentation
