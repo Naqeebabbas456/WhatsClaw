@@ -1,11 +1,13 @@
 """Named session store, persisted as JSON so sessions survive restarts."""
 import json
 import os
+import time
 
 
 class SessionStore:
-    def __init__(self, path):
+    def __init__(self, path, clock=time.time):
         self.path = path
+        self.clock = clock
 
     def _load(self):
         try:
@@ -21,6 +23,7 @@ class SessionStore:
         data.setdefault("return", {})   # name -> the mode to go back to after a plan is approved
         data.setdefault("models", {})   # name -> model chosen with +model
         data.setdefault("efforts", {})  # name -> effort chosen with +effort
+        data.setdefault("used", {})     # name -> when it was last used (seconds); older files have none
         return data
 
     def _save(self, data):
@@ -44,13 +47,39 @@ class SessionStore:
     def set_last(self, name):
         data = self._load()
         data["last"] = name
+        data["used"][name] = self.clock()
         self._save(data)
 
-    def put(self, name, backend, session_id):
+    def put(self, name, backend, session_id, fork_of=None):
+        """Save a conversation. `fork_of` is an older session id the first turn must be forked from: session_id
+        is then the id the fork will get, and the entry loses `fork_of` as soon as a turn succeeds (put without it)."""
         data = self._load()
-        data["sessions"][name] = {"backend": backend, "id": session_id}
+        entry = {"backend": backend, "id": session_id}
+        if fork_of:
+            entry["fork_of"] = fork_of
+        data["sessions"][name] = entry
         data["last"] = name
+        data["used"][name] = self.clock()
         self._save(data)
+
+    def used_at(self, name):
+        """When the session was last used (seconds), or None for a session from before WhatsClaw kept this."""
+        value = self._load()["used"].get(name)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    def recent(self, limit=None):
+        """Session names with a conversation, the most recently used first. Names with no known time come last, A to Z."""
+        data = self._load()
+        names = list(data["sessions"])
+        times = data["used"]
+
+        def stamp(n):
+            v = times.get(n)
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        known = sorted((n for n in names if stamp(n) is not None), key=lambda n: (-stamp(n), n))
+        rest = sorted(n for n in names if stamp(n) is None)
+        out = known + rest
+        return out[:limit] if limit else out
 
     def mode(self, name, now=None):
         """The session's mode: 'chat' (no tools) unless it was switched. An expired dangerous session is 'default'."""
@@ -119,7 +148,7 @@ class SessionStore:
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
-        for key in ("stream", "modes", "until", "return", "models", "efforts"):
+        for key in ("stream", "modes", "until", "return", "models", "efforts", "used"):
             data[key].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"
