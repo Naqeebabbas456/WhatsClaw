@@ -14,6 +14,7 @@ Every command, in two places: the terminal on the computer that runs WhatsClaw, 
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
 | `whatsclaw deps [TOOL...] [--install] [--languages]` | Shows LibreOffice, Tesseract and Poppler, and the preferred install commands for this OS (Homebrew, apt/dnf/pacman/zypper, winget or Chocolatey). `--install` runs them after you confirm, and only a human at a terminal can use it. |
+| `whatsclaw claude-token add\|list\|remove` | Add, list or remove the Claude tokens (from `claude setup-token`) an agent uses one after another, moving on when one reaches its usage limit. Adding and removing need a person at a terminal. See the installation guide. |
 | `whatsclaw allow-send [NAME]` | Turn on `!send PATH` for an agent: you can then pull any file off this computer into the chat. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-send [NAME]` | Turn `!send` off again. |
 | `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |

@@ -11,6 +11,7 @@ import tempfile
 
 import requests
 
+from . import claude_tokens as T
 from . import config as C
 from . import guard
 from . import models as M
@@ -346,9 +347,17 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
             show("fail", str(e))
         scratch = tempfile.mkdtemp(prefix="whatsclaw-doctor-")
         try:
-            backend = make_backend(a.backend, "doctor", scratch, model=a.model, tools=a.tools, options=a.options)
+            from .runtime import make_token_pool
+            options = dict(a.options)
+            pool = make_token_pool(a, home, env)
+            if pool is not None:
+                options["claude_pool"] = pool
+            backend = make_backend(a.backend, "doctor", scratch, model=a.model, tools=a.tools, options=options)
             for level, message in backend.diagnose():
                 show(level, f"{a.backend}: {message}")
+            if args.online and pool is not None:
+                for level, message in backend.online_check():
+                    show(level, message)
             if a.tools == "none" and not backend.can_restrict_tools:
                 show("warn", f"tools = 'none' cannot be enforced by the {a.backend} backend")
             if a.backend == "codex-cli":
@@ -624,3 +633,135 @@ def cmd_model(args, home, out=print, env=os.environ):
                                "\nSessions that picked their own model with +model keep it (add --all-sessions to reset them)."))
     return 0
 
+
+# ---------------------------------------------------------------------------
+# claude-token
+# ---------------------------------------------------------------------------
+TOKEN_WARNING = """\
+Before you add a Claude token:
+  - It must be YOUR OWN token, made with 'claude setup-token' on your own Claude subscription. Never use anyone else's.
+  - WhatsClaw uses tokens one at a time, in order, and moves to the next only after Claude says one has reached
+    its usage limit. It does not spread load or run them in parallel.
+  - Anthropic's terms say plan limits assume ordinary, individual use. Read them, and use an API key instead if
+    this agent serves other people or a business.
+  - The token is saved on this computer only (owner-only file), never in config.toml, logs or chat."""
+
+
+def _token_agent(cfg, name, out, command):
+    agent = _pick_agent(cfg, name, out, command)
+    if agent is not None and agent.backend != "claude-cli":
+        out(f"Agent {agent.name!r} uses the {agent.backend} backend; Claude tokens only work with claude-cli agents.")
+        return None
+    return agent
+
+
+def _next_token_file(home, agent):
+    keys = os.path.join(home, "keys")
+    os.makedirs(keys, mode=0o700, exist_ok=True)
+    for n in range(1, T.MAX_TOKENS + 1):
+        path = os.path.join(keys, f"{agent}-claude-{n}.token")
+        if not os.path.exists(path):
+            return path
+    return None
+
+
+def cmd_claude_token(args, home, out=print, ask=input, secret_fn=getpass.getpass, env=os.environ, stdin=None, stdout=None):
+    """whatsclaw claude-token add|list|remove: the Claude tokens an agent uses one after another."""
+    cfg = C.load_config(home, env)
+    action = args.action
+    if action == "list":
+        any_shown = False
+        for a in cfg.agents:
+            if a.backend != "claude-cli" or (args.target and args.target.lower() != a.name):
+                continue
+            any_shown = True
+            from .runtime import make_token_pool
+            pool = make_token_pool(a, home, env)
+            out(f"agent {a.name}:")
+            lines = pool.describe() if pool is not None else []
+            for line in lines or ["no tokens set up: it uses the Claude login on this computer"]:
+                out(f"  {line}")
+        if not any_shown:
+            out("No matching Claude agent.")
+        return 0
+    try:
+        guard.require_human(env, stdin, stdout)
+    except guard.GuardError as e:
+        out(str(e))
+        return 2
+    if action == "remove":
+        agent = _token_agent(cfg, args.agent, out, "claude-token remove LABEL --agent")
+        if agent is None:
+            return 1
+        label = args.target or ""
+        spec = next((s for s in agent.claude_tokens if T.label_of(s) == label), None)
+        if spec is None:
+            out(f"Agent {agent.name!r} has no token called {label!r}. Its tokens: "
+                + (", ".join(T.label_of(s) for s in agent.claude_tokens) or "none"))
+            return 1
+        kind, rest = T.parse_spec(spec)
+        keys = os.path.realpath(os.path.join(home, "keys"))
+        path = os.path.realpath(os.path.expanduser(rest)) if kind == "file" else None
+        ours = bool(path) and os.path.dirname(path) == keys
+        if not args.yes:
+            question = f"Remove token {label!r} from agent {agent.name!r}" + (" and delete its file" if ours else "") + "? [y/N] "
+            if ask(question).strip().lower() not in ("y", "yes"):
+                out("Nothing was changed.")
+                return 1
+        try:
+            C.set_agent_key(home, agent.name, "claude_tokens", [s for s in agent.claude_tokens if s != spec])
+        except C.ConfigError as e:
+            out(str(e))
+            return 1
+        if ours:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        out(f"Removed {label!r}. A running WhatsClaw stops using it from the next message.")
+        return 0
+    # add
+    agent = _token_agent(cfg, args.target, out, "claude-token add")
+    if agent is None:
+        return 1
+    if len(agent.claude_tokens) >= T.MAX_TOKENS:
+        out(f"Agent {agent.name!r} already has {T.MAX_TOKENS} tokens, which is the most. Remove one first.")
+        return 1
+    out(TOKEN_WARNING)
+    if ask("\nType yes to add a token for agent " + repr(agent.name) + ": ").strip().lower() != "yes":
+        out("Nothing was changed.")
+        return 1
+    if args.env:
+        try:
+            spec = f"env:{args.env}"
+            T.parse_spec(spec)
+        except ValueError as e:
+            out(str(e))
+            return 1
+        shown = f"the environment variable {args.env} (set it where WhatsClaw runs)"
+    else:
+        value = _clean_key(secret_fn("Paste the token from 'claude setup-token' (hidden): "))
+        if not value.startswith("sk-ant-") or len(value) < 40 or any(c.isspace() for c in value):
+            out("That doesn't look like a Claude token (they start with sk-ant- and are long). Nothing was saved.")
+            return 1
+        path = _next_token_file(home, agent.name)
+        if path is None:
+            out("There is no free token file name left. Remove one first.")
+            return 1
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(value + "\n")
+        spec = f"file:{path}"
+        shown = f"the file {os.path.basename(path)} in {os.path.dirname(path)}"
+    if T.label_of(spec) in [T.label_of(s) for s in agent.claude_tokens]:
+        out(f"Agent {agent.name!r} already has a token called {T.label_of(spec)!r}. Nothing was changed.")
+        return 1
+    try:
+        C.set_agent_key(home, agent.name, "claude_tokens", [*agent.claude_tokens, spec])
+    except C.ConfigError as e:
+        out(f"Could not update config.toml: {e}")
+        return 1
+    out(f"Added token {T.label_of(spec)!r} for agent {agent.name!r}, kept in {shown}.\n"
+        "A running WhatsClaw uses it from the next message; no restart is needed. Check it with:\n"
+        f"  whatsclaw doctor {agent.name} --online")
+    return 0

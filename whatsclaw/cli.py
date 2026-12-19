@@ -179,6 +179,21 @@ def build_parser(home=None):
     unsnd.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
     unsnd.set_defaults(func=lambda args, home: manage.cmd_disallow_send(args, home))
 
+    tok = sub.add_parser("claude-token", formatter_class=raw,
+                         help="add, list or remove the Claude tokens an agent uses one after another",
+                         description="Claude tokens (from 'claude setup-token') for a claude-cli agent. They are used in order: when\n"
+                                     "Claude says one has reached its usage limit, WhatsClaw carries on with the next, in the same\n"
+                                     "session. Adding or removing one needs a person at a terminal; a running WhatsClaw uses the\n"
+                                     "change from the next message.",
+                         epilog="Examples:\n  whatsclaw claude-token add work\n  whatsclaw claude-token add work --env CLAUDE_TOKEN_2\n"
+                                "  whatsclaw claude-token list\n  whatsclaw claude-token remove work-claude-2.token --agent work")
+    tok.add_argument("action", choices=("add", "list", "remove"))
+    tok.add_argument("target", nargs="?", help="add/list: the agent. remove: the token's label (see 'list')")
+    tok.add_argument("--agent", help="remove: the agent the token belongs to (optional with one agent)")
+    tok.add_argument("--env", metavar="NAME", help="add: use this environment variable instead of pasting the token")
+    tok.add_argument("--yes", action="store_true", help="remove: don't ask first")
+    tok.set_defaults(func=lambda args, home: manage.cmd_claude_token(args, home))
+
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
     hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")
     hlp.set_defaults(func=cmd_help)
