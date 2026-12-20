@@ -41,11 +41,9 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `message` | continue the session you used last |
 | `@name` | switch to a session without sending a message |
 | `!sessions` | list your sessions and the current one |
-| `!resume` | list your sessions, newest first, with a numbered list |
-| `!resume 2` or `!resume name` | switch to a session from the list, with a short recap (nothing is sent to the AI) |
-| `!resume all` | list recent Claude sessions on this computer (needs `whatsclaw allow-resume`) |
-| `!resume ID` | carry on one of them in the chat as a copy; add `same` to continue the session itself, or `as NAME` to name it |
-| `resume name` | the same, as plain words. It only counts when the whole message is `resume` plus an existing session name, so "resume writing my CV" is an ordinary message. |
+| `!resume` | list your sessions, newest first |
+| `!resume 2` or `!resume name` | switch to one, with a short recap. `resume name` works too, but only when it is the whole message. |
+| `!resume all`, `!resume ID` | list recent Claude sessions on the computer, or carry one on as a copy (`same` continues the original, `as NAME` names it). Needs `whatsclaw allow-resume`. |
 | `!forget name` | stop resuming a session (its history stays on disk) |
 
 **Files and voice**

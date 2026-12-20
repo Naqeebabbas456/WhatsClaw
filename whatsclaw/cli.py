@@ -60,6 +60,8 @@ def epilog(home):
         modes_section(),
         "Files (whatsclaw help files for the full list):\n  Send PDF, Word, Excel, PowerPoint, images, voice notes and more;\n"
         "  ask for changes and the edited file comes back to you in WhatsApp.",
+        "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
+        "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume",
         chat_section(),
         _config_hint(home),
     ])
