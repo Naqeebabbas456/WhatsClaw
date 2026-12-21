@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste an API key, token or a private conversation.** Black them out first.
+        A security problem is not a bug report: use the private form from the issue chooser instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      description: The commands or messages you sent, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `whatsclaw doctor`
+      description: It never prints your key. Check it before pasting anyway.
+      render: text
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and Python version
+      placeholder: macOS 15, Python 3.12
+    validations:
+      required: true
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Before sending
+      options:
+        - label: I removed every key, token and private message from this report.
+          required: true

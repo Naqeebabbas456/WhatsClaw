@@ -1,0 +1,10 @@
+# The maintainer reviews everything. The paths below are the ones where a mistake would weaken a protection, so a
+# change to them is worth a closer look (with "Require review from Code Owners" turned on, GitHub enforces this).
+*                       @Naqeebabbas456
+/.github/               @Naqeebabbas456
+/whatsclaw/approvals.py @Naqeebabbas456
+/whatsclaw/guard.py     @Naqeebabbas456
+/whatsclaw/sendfiles.py @Naqeebabbas456
+/whatsclaw/session_delete.py @Naqeebabbas456
+/scripts/check_secrets.py @Naqeebabbas456
+/SECURITY.md            @Naqeebabbas456

@@ -148,14 +148,15 @@ Codex. Not supported yet: video and sticker input, DOCX comments and tracked cha
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Run the tests with:
+Bug reports and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Nobody pushes to `main`:
+you fork, open a pull request, and the maintainer merges it once the checks pass. Run the tests with:
 
 ```
 python -m unittest
 ```
 
-`CLAUDE.md` explains the layout and the rules for changes. Please add a test with every change, and keep
-commit messages short and clear (`feat:`, `fix:`, `docs:`). Never include an API key in an issue or a commit.
+Please add a test with every change. Never include an API key in an issue or a commit. To report a security problem,
+do not open an issue: follow [SECURITY.md](SECURITY.md).
 
 ## License
 

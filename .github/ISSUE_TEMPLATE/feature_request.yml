@@ -1,0 +1,23 @@
+name: Idea or feature request
+description: Something WhatsClaw could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do, and why?
+      description: Describe the situation first, then the change you imagine.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Could it let an agent do something it can't today?
+      description: If yes, say how you would keep a person in control.
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Before sending
+      options:
+        - label: I did not include any key, token or private message.
+          required: true

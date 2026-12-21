@@ -1,6 +1,8 @@
 # Security and privacy
 
 [← Back to the README](../README.md#documentation)
+
+Found a flaw? Report it privately: see [SECURITY.md](../SECURITY.md).
 - Treat each agent's API key like a password. Never commit it. `keys/`, `.env` and `sessions.json` are git-ignored,
   and `config.toml` holds no keys. If a key is exposed, generate a new one in Chat info > API key.
 - WhatsApp states agent chats are **not end-to-end encrypted**. Do not send secrets.
