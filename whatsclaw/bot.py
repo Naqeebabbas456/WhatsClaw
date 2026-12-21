@@ -265,6 +265,9 @@ class Bot:
                 handle.cancel()
                 self.gate.broker.cancel()
             return False  # the router does the rest
+        if (low == "!delete" or low.startswith("!delete ")) and self.active is not None:
+            self.client.send_text(sender, "A task is still running. Wait for it, or send !stop, then try again.")
+            return True
         if low == "!pending":
             req = self.gate.broker.pending
             self.client.send_text(sender, f"Waiting for you: #{req.number} [@{req.session}] {req.summary[:300]}\n"

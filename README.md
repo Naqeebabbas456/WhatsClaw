@@ -100,7 +100,7 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 | `+default`, `+plan`, `+auto`, `+chat` | Lets the agent run commands (asking you first), plan, work on its own, or just talk. |
 | `yes` / `no` / `always` | Answers the agent when it asks permission. |
 | `!resume`, `!resume 2`, `!resume ID` | List your sessions, switch to one, or carry on a Claude session from your terminal (`whatsclaw allow-resume` first). |
-| `!sessions`, `!forget work` | List your sessions, or stop resuming one. |
+| `!sessions`, `!forget work`, `!delete work` | List your sessions, stop resuming one, or delete one for good (asks first). |
 | `!stop` | Cancels the running task. |
 | `!help` | Shows every command. |
 

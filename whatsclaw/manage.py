@@ -11,10 +11,12 @@ import tempfile
 
 import requests
 
+from . import claude_sessions as cs
 from . import claude_tokens as T
 from . import config as C
 from . import guard
 from . import models as M
+from . import session_delete as sd
 from .backends import available, make_backend
 from .locks import AgentLock, is_running
 from .sessions import SessionStore
@@ -660,6 +662,62 @@ def cmd_disallow_dangerous(args, home, out=print, env=os.environ):
     out(f"Dangerous mode is locked again for agent {agent.name!r}. Sessions in it fall back to approval mode "
         "on their next message.")
     return 0
+
+
+def cmd_sessions_delete(args, home, out=print, ask=input, env=os.environ, stdin=None, stdout=None,
+                        client_factory=AgentClient):
+    """Delete one session for good from the terminal: its WhatsClaw data, Claude's saved conversation and the files
+    WhatsClaw put on WhatsApp. `--dry-run` only shows what it would remove."""
+    from .compat import safe_component
+    from .router import SESSION_NAME_RE
+
+    name = (args.name or "").lstrip("@").lower()
+    if not SESSION_NAME_RE.match(name):
+        out("A session name is 1 to 30 letters, digits, - or _. See the names with: whatsclaw list")
+        return 1
+    cfg = C.load_config(home, env)
+    agent = _pick_agent(cfg, args.agent, out, f"sessions delete {name} --agent")
+    if agent is None:
+        return 1
+    data = C.agent_dir(home, agent.name)
+    store = SessionStore(os.path.join(data, "sessions.json"))
+    workspaces = os.path.join(data, "workspaces")
+    sess = store.get(name)
+    plan = sd.plan(name, sess, os.path.join(workspaces, safe_component(name)), workspaces, cs.projects_root(env),
+                   [] if args.keep_whatsapp else store.media_of(name))
+    if sess is None and plan.nothing:
+        out(f"Agent {agent.name!r} has no session called {name!r}.")
+        return 1
+    out(sd.describe(plan))
+    if args.dry_run:
+        out("\nDry run: nothing was deleted.")
+        return 0
+    try:
+        guard.require_human(env, stdin, stdout)
+    except guard.GuardError as e:
+        out(str(e))
+        return 2
+    if not args.yes:
+        try:
+            typed = ask(f"\nType the session name ({name}) to delete it for good: ").strip().lower().lstrip("@")
+        except (EOFError, KeyboardInterrupt):
+            typed = ""
+        if typed != name:
+            out("That didn't match. Nothing was deleted.")
+            return 1
+    deleter = None
+    if plan.media_ids:
+        try:
+            deleter = client_factory(C.resolve_token(agent, env)).delete_media
+        except Exception as e:  # noqa: BLE001
+            plan.notes.append(f"the agent's WhatsApp key could not be read ({type(e).__name__}), so its WhatsApp files stay")
+    result = sd.execute(plan, delete_media=deleter)
+    store.forget(name)
+    _audit(home, agent.name, f"sessions delete {name}",
+           "failed: " + ", ".join(result.failed) if result.failed else "done")
+    out("\n" + (sd.summary(plan, result) or "Nothing was left to delete."))
+    out("The chat messages stay until you delete them in the WhatsApp app.")
+    return 1 if result.failed else 0
 
 
 def _model_source(agent, defaults):

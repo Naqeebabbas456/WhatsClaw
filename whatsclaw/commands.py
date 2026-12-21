@@ -14,6 +14,7 @@ CHAT = [
     ("Sessions", "!resume 2 / !resume name", "switch to one, with a short recap"),
     ("Sessions", "!resume all / !resume ID", "list / carry on a Claude session from the computer (after whatsclaw allow-resume)"),
     ("Sessions", "!forget name", "stop resuming a session (its history stays on disk)"),
+    ("Sessions", "!delete name", "delete a session for good: its history, Claude's copy and the files on WhatsApp (asks first)"),
     ("Files and voice", "photo / file / voice note", "send it with a caption saying what to do (or send it first, then say)"),
     ("Files and voice", "PDF, Word, Excel, PowerPoint...", "I read them; ask for changes and I send back an edited copy"),
     ("Files and voice", "!send /path/to/file", "send me a file from the computer (Desktop, Documents, Downloads; anywhere after whatsclaw allow-send)"),

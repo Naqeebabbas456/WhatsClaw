@@ -174,6 +174,7 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
     def resume_allowed():
         return unlocked("allow_resume", "resume_auth", "allow-resume", "resuming Claude sessions from this computer")
 
+    client = AgentClient(token)
     router = Router(SessionStore(os.path.join(data, "sessions.json")), backend, workspaces, about=about,
                     stream_enabled=enabled, stream_locked=locked,
                     on_stream_change=lambda on: settings.set("allow_stream", on),
@@ -186,8 +187,11 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
                         session=session, tool="send", action=action[:2000], outcome=outcome),
                     protected=[home], send_roots=agent.send_roots, resume_allowed=resume_allowed,
                     resume_audit=lambda session, action, outcome: Audit(os.path.join(data, "audit.log")).write(
-                        session=session, tool="resume", action=action[:2000], outcome=outcome))
-    return Bot(AgentClient(token), router, State(os.path.join(data, "state.json")),
+                        session=session, tool="resume", action=action[:2000], outcome=outcome),
+                    media_deleter=client.delete_media,
+                    delete_audit=lambda session, action, outcome: Audit(os.path.join(data, "audit.log")).write(
+                        session=session, tool="delete", action=action[:2000], outcome=outcome))
+    return Bot(client, router, State(os.path.join(data, "state.json")),
                os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
                transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),
                housekeeping=lambda: purge(workspaces, agent.keep_files_days), show_tools=agent.show_tool_calls,

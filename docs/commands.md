@@ -19,6 +19,7 @@ Every command, in two places: the terminal on the computer that runs WhatsClaw, 
 | `whatsclaw disallow-send [NAME]` | Turn `!send` off again. |
 | `whatsclaw allow-resume [NAME]` | Let the chat list recent Claude sessions on this computer (`!resume all`) and carry one on (`!resume ID`). You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-resume [NAME]` | Turn that off again. |
+| `whatsclaw sessions delete NAME [--agent A] [--dry-run] [--yes] [--keep-whatsapp]` | Delete one session for good: its WhatsClaw history and files, Claude's saved conversation (only if it started in WhatsClaw's own folder) and the files on WhatsApp. `--dry-run` only lists what would go. You run it yourself in a terminal. |
 | `whatsclaw model [MODEL]` | Show or set the default model for every session (`--agent NAME` for one agent). Sonnet unless you change it. |
 | `whatsclaw allow-dangerous [NAME]` | Unlock `+danger` for an agent. You must run it yourself in a terminal; it asks you to type a code. |
 | `whatsclaw disallow-dangerous [NAME]` | Lock `+danger` again. |
@@ -45,6 +46,7 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `!resume 2` or `!resume name` | switch to one, with a short recap. `resume name` works too, but only when it is the whole message. |
 | `!resume all`, `!resume ID` | list recent Claude sessions on the computer, or carry one on as a copy (`same` continues the original, `as NAME` names it). Needs `whatsclaw allow-resume`. |
 | `!forget name` | stop resuming a session (its history stays on disk) |
+| `!delete name` | delete a session for good: its history, Claude's copy and the files on WhatsApp. It lists everything first and waits for `yes`. Chat messages stay until you delete them in the WhatsApp app. |
 
 **Files and voice**
 

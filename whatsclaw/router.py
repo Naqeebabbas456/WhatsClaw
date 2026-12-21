@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from . import claude_sessions as cs
 from . import claude_tokens
+from . import session_delete as sd
 from .approvals import parse_answer
 from .backends.base import BackendError, SessionLost
 from .commands import whatsapp_help
@@ -127,7 +128,7 @@ class Router:
                  on_stream_change=None, clock=time.time, *, agent_name="", auto_enabled=False, auto_locked=True,
                  on_auto_change=None, dangerous_allowed=None, danger_minutes=30, turn_timeout=900, deny_rules=(), models=(), default_model=None,
                  send_allowed=None, send_audit=None, protected=(), send_roots=None, claude_root=None,
-                 resume_allowed=None, resume_audit=None):
+                 resume_allowed=None, resume_audit=None, media_deleter=None, delete_audit=None):
         self.store, self.backend, self.workspaces = store, backend, workspaces
         self.about = about  # callable returning the text for !agents
         self.stream_enabled = stream_enabled  # approval modes (+default, +plan, +edits) are on for this agent
@@ -147,6 +148,9 @@ class Router:
         self.claude_root = claude_root  # where Claude Code keeps its sessions (None: the usual place)
         self.resume_allowed = resume_allowed or (lambda: False)  # only `whatsclaw allow-resume` can make this true
         self.resume_audit = resume_audit or (lambda session, action, outcome: None)
+        self.media_deleter = media_deleter  # id -> "deleted" | "gone" | "failed": removes a file from WhatsApp
+        self.delete_audit = delete_audit or (lambda session, action, outcome: None)
+        self._pending_delete = None  # (plan, expiry): !delete showed what it would remove, waiting for yes
         self._listed = []  # the session names the last !resume list showed, so "!resume 2" means the same one
         self._confirm = None  # (kind, session, mode, expiry): waiting for a yes/no to enable stream or auto mode
         self._plan = None     # (session, expiry): a plan was shown, waiting for yes to carry it out
@@ -391,6 +395,13 @@ class Router:
             answer = parse_answer(t)
             if self.clock() <= expiry and answer and answer[1] is None and answer[0] in ("yes", "no"):
                 return self._finish_enable(kind, cname, cmode, answer[0] == "yes")
+        pending, self._pending_delete = self._pending_delete, None  # like the question above: good for one message only
+        if pending:
+            answer = parse_answer(t)
+            if answer and answer[1] is None and answer[0] in ("yes", "no"):
+                if self.clock() > pending[1]:
+                    return Reply(f"That question expired, so nothing was deleted. Send !delete {pending[0].name} again.")
+                return self._finish_delete(pending[0], answer[0] == "yes")
         plan_answer = self._plan_answer(t)
         plan, self._plan = self._plan, None
         if plan_answer == "no":
@@ -427,6 +438,8 @@ class Router:
             return Reply(HELP)
         if low == "!send" or low.startswith("!send ") or low.startswith("!send\n"):
             return self._send(t[5:].strip())
+        if low == "!delete" or low.startswith("!delete "):
+            return self._delete(t[7:].strip())
         if low.startswith("!forget "):
             name = t.split(None, 1)[1].lstrip("@").lower()
             self.store.forget(name)
@@ -724,6 +737,32 @@ class Router:
         if notes:
             lines.append("Note: " + "; ".join(notes) + ".")
         return Reply("\n".join(lines))
+
+    def _delete(self, raw):
+        """`!delete NAME`: show everything it would remove and wait for yes. Nothing is deleted before that."""
+        name = raw.lstrip("@").strip().lower()
+        if not SESSION_NAME_RE.match(name):
+            return Reply("Say which session to delete for good: !delete NAME   (see !sessions for the names).")
+        sess = self.store.get(name)
+        plan = sd.plan(name, sess, self.workspace(name), self.workspaces, self.claude_root or cs.projects_root(),
+                       self.store.media_of(name))
+        if sess is None and plan.nothing:
+            return Reply(f"There is no session called @{name}. See !sessions for the names.")
+        self._pending_delete = (plan, self.clock() + CONFIRM_SECONDS)
+        return Reply(sd.describe(plan) + "\n\nReply yes to delete it, or no to keep it.")
+
+    def _finish_delete(self, plan, yes):
+        if not yes:
+            return Reply(f"OK, @{plan.name} is kept.")
+        result = sd.execute(plan, delete_media=self.media_deleter)
+        self.store.forget(plan.name)  # last, so a crash half way leaves the session listed and !delete can be run again
+        self._listed = [n for n in self._listed if n != plan.name]
+        counts = (f"{len(plan.items)} folder/file item(s), {result.history_lines} history line(s), "
+                  f"{result.media['deleted'] + result.media['gone']} of {len(plan.media_ids)} WhatsApp file(s)")
+        self.delete_audit(plan.name, f"delete session: {counts}",
+                          "failed: " + ", ".join(result.failed) if result.failed else "done")
+        text = sd.summary(plan, result) or "Nothing was left to delete."
+        return Reply(f"@{plan.name} is gone.\n{text}\nThe chat messages stay until you delete them in the WhatsApp app.")
 
     def note_media(self, ids):
         """Remember files just sent to WhatsApp (they belong to the session used last)."""
