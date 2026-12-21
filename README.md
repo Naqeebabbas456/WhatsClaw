@@ -119,6 +119,7 @@ The full list is in [Commands](docs/commands.md), and `whatsclaw --help` shows e
 | [Configuration](docs/configuration.md) | `config.toml`, agent types, the `command` backend, plugins |
 | [Writing for WhatsApp](docs/writing-for-whatsapp.md) | How replies are kept short, clear and well formatted, and the included skill |
 | [Security and privacy](docs/security.md) | What is safe, what is not, and the Claude subscription note |
+| [For maintainers](docs/maintainers.md) | How `main` is protected and how the GitHub settings are applied |
 | [Troubleshooting](docs/troubleshooting.md) | Fixes for the problems people hit first |
 
 ## Safety in brief
