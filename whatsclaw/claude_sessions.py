@@ -157,5 +157,17 @@ def describe(info, limit=TAIL_BYTES):
             "last_user": snippet(last_user), "last_assistant": snippet(last_assistant)}
 
 
+def cwd_of(info, limit=LIST_TAIL_BYTES):
+    """The folder a session ran in, as its file records it (the newest line that says), or "" when unknown."""
+    for raw in reversed(_tail(info, limit)):
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and isinstance(d.get("cwd"), str) and d["cwd"]:
+            return d["cwd"]
+    return ""
+
+
 def is_long(info):
     return info.size >= LONG_BYTES
