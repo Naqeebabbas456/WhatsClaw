@@ -105,6 +105,11 @@ A MacBook sleeps when the lid closes, and WhatsClaw stops with it. Keep the lid 
 Windows is the least tested. CI runs the tests there, but nobody has run WhatsClaw against WhatsApp on Windows yet. If
 something fails, [open an issue](https://github.com/Naqeebabbas456/WhatsClaw/issues) with the error text (not your key).
 
+## I deleted a session but the messages are still in my chat
+
+`!delete` removes WhatsClaw's data, Claude's saved conversation and the files on WhatsApp, but WhatsApp gives agents no
+way to delete chat messages. Delete them in the WhatsApp app. See [Deleting a session](security.md#deleting-a-session).
+
 ## Where is everything stored?
 
 In `~/.whatsclaw/` (change it with the `WHATSCLAW_HOME` environment variable): `config.toml`, `keys/`, and one folder

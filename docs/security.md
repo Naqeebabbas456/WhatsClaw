@@ -66,6 +66,32 @@ the switch off, a stranger holding your unlocked phone can't browse them.
 - **Recaps hide keys.** Text shaped like a key or token is replaced with `[hidden]`. That is a best-effort filter, not a
   complete one.
 
+# Deleting a session
+
+`!delete NAME` in chat, or `whatsclaw sessions delete NAME` in a terminal, removes one session for good. It lists
+everything first and waits for your `yes` (in a terminal you type the session's name). It can't be undone.
+
+| What | Removed? |
+|---|---|
+| WhatsClaw's history and the session's folder (`inbox/`, `outbox/`, saved files) | Yes |
+| Claude's saved conversation for that session, its related folders (`file-history`, `session-env`) and its lines in `~/.claude/history.jsonl` | Yes, but only if the session started in WhatsClaw's own folder |
+| Files WhatsClaw sent to or received from WhatsApp for that session (up to 200, kept for 30 days) | Yes, through WhatsApp's media delete |
+| The messages in your WhatsApp chat | **No.** WhatsApp gives agents no way to delete messages. Delete them in the app. |
+| Anything stored on Anthropic's servers | **No.** `claude purge` itself says it acts on this computer only; check your account's data settings. |
+| Codex's own copy of a conversation | No (not supported yet) |
+
+- **A terminal session is never deleted.** If you carried on a computer session with `!resume ID same`, Claude's file
+  belongs to your terminal work, so only WhatsClaw's side is removed, and the reply says so.
+- **Only whole session ids, only inside the right folder.** A path must stay inside Claude's folder after links are
+  resolved, links are never followed, and every path is checked again just before it is removed.
+- **Agents can't do it.** `whatsclaw` commands are blocked for agents. It needs a person at a terminal, and the chat
+  version refuses while a task is running.
+- **It tells you what failed.** One failed step is reported and the rest still run. A WhatsApp file that could not be
+  removed expires on its own within 30 days.
+- **The audit log** gets one line with counts. It never holds conversation text.
+- **One small risk.** Claude Code appends to `history.jsonl`. If it changes while WhatsClaw rewrites it, nothing is
+  replaced and you are told, so no line is lost.
+
 # Claude subscription note
 `claude-cli` runs the unmodified `claude` CLI signed in as you, for personal use.
 Anthropic's terms do not allow routing other people's requests through subscription
