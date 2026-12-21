@@ -32,7 +32,7 @@ token_env = "WORK_KEY"
 class ConfigTests(unittest.TestCase):
     def agent(self, extra="", defaults=""):
         text = f"[defaults]\n{defaults}\n[[agent]]\nname = \"work\"\ntoken_env = \"K\"\n{extra}\n"
-        return C.parse_config(__import__("tomli").loads(text)).agents[0]
+        return C.parse_config(C.tomllib.loads(text)).agents[0]
 
     def test_tokens_are_read_from_the_agent(self):
         self.assertEqual(self.agent('claude_tokens = ["env:A", "file:~/t.token"]').claude_tokens, ["env:A", "file:~/t.token"])
