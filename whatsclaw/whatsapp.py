@@ -93,11 +93,24 @@ class AgentClient:
             up = self.http.post(f"{self.base}/media", data={"messaging_product": "whatsapp", "type": mime},
                                 files={"file": (filename, f, mime)}, timeout=120)
         up.raise_for_status()
+        media_id = up.json()["id"]
         r = self.http.post(f"{self.base}/messages",
                            json={"messaging_product": "whatsapp", "to": to, "type": "document",
-                                 "document": {"id": up.json()["id"], "filename": filename}},
+                                 "document": {"id": media_id, "filename": filename}},
                            timeout=60)
         r.raise_for_status()
+        return media_id
+
+    def delete_media(self, media_id):
+        """Delete a file WhatsApp holds for this agent. Returns "deleted", "gone" (already expired or unknown) or
+        "failed". Never raises: a lost network must not stop the rest of a clean-up."""
+        try:
+            r = self.http.delete(f"{self.base}/media/{media_id}", timeout=30)
+        except Exception:  # noqa: BLE001
+            return "failed"
+        if r.ok:
+            return "deleted"
+        return "gone" if r.status_code == 400 else "failed"  # the manual: 400 / code 100 is an unknown or expired id
 
     def mark_read(self, message_id, typing=True):
         body = {"messaging_product": "whatsapp", "status": "read", "message_id": message_id}

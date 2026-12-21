@@ -221,10 +221,22 @@ class Bot:
             if n and self.file_gap:
                 time.sleep(self.file_gap)
             try:
-                self.client.send_document(sender, f.path, f.name, f.mime)
+                media_id = self.client.send_document(sender, f.path, f.name, f.mime)
             except Exception as e:  # noqa: BLE001
                 self.log(f"file send failed: {e!r}")
                 self.client.send_text(sender, f"I made {f.name} but could not send it ({type(e).__name__}).")
+                continue
+            self._remember_media(media_id)
+
+    def _remember_media(self, media_id):
+        """Note a sent file's WhatsApp id for !delete. Losing it is harmless, so it never breaks a reply."""
+        note = getattr(self.router, "note_media", None)
+        if note is None or not media_id:
+            return
+        try:
+            note([media_id])
+        except Exception as e:  # noqa: BLE001
+            self.log(f"could not note media id: {e!r}")
 
     def special(self, m, sender, text):
         """Approval answers, !stop, !pending and stream sessions. True when the message was fully dealt with."""

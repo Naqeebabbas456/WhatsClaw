@@ -21,6 +21,7 @@ class Attachment:
     name: str
     mime: str
     kind: str  # "image" | "document" | "audio"
+    media_id: str = ""  # WhatsApp's id for the file, so a session delete can remove it there too
 
 
 def safe_name(name, fallback):
@@ -42,7 +43,7 @@ def save_inbound(client, msg, folder):
     path = os.path.join(folder, f"{int(time.time())}-{name}")
     with open(path, "wb") as f:
         f.write(data)
-    return Attachment(path=path, name=name, mime=mime, kind=kind)
+    return Attachment(path=path, name=name, mime=mime, kind=kind, media_id=str(payload.get("id") or ""))
 
 
 def caption_of(msg):

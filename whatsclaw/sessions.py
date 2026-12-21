@@ -24,6 +24,7 @@ class SessionStore:
         data.setdefault("models", {})   # name -> model chosen with +model
         data.setdefault("efforts", {})  # name -> effort chosen with +effort
         data.setdefault("used", {})     # name -> when it was last used (seconds); older files have none
+        data.setdefault("media", {})    # name -> [{"id", "at"}]: WhatsApp files sent or received, so !delete can remove them
         return data
 
     def _save(self, data):
@@ -145,10 +146,38 @@ class SessionStore:
         self._save(data)
         return count
 
+    MEDIA_KEEP = 200            # at most this many ids per session
+    MEDIA_DAYS = 30             # WhatsApp drops a file after 30 days, so an older id is not worth keeping
+
+    def add_media(self, name, ids):
+        """Remember WhatsApp media ids used in a session (newest kept, ids older than 30 days dropped)."""
+        ids = list(dict.fromkeys(i for i in ids if isinstance(i, str) and i))
+        if not ids:
+            return
+        data = self._load()
+        now = self.clock()
+        kept = [m for m in data["media"].get(name, [])
+                if isinstance(m, dict) and now - m.get("at", 0) < self.MEDIA_DAYS * 86400 and m.get("id") not in ids]
+        kept += [{"id": i, "at": now} for i in ids]
+        data["media"][name] = kept[-self.MEDIA_KEEP:]
+        self._save(data)
+
+    def media_of(self, name):
+        """The media ids remembered for a session, oldest first."""
+        return [m["id"] for m in self._load()["media"].get(name, []) if isinstance(m, dict) and m.get("id")]
+
+    def drop_media(self, name, ids):
+        data = self._load()
+        gone = set(ids)
+        data["media"][name] = [m for m in data["media"].get(name, []) if m.get("id") not in gone]
+        if not data["media"][name]:
+            data["media"].pop(name, None)
+        self._save(data)
+
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
-        for key in ("stream", "modes", "until", "return", "models", "efforts", "used"):
+        for key in ("stream", "modes", "until", "return", "models", "efforts", "used", "media"):
             data[key].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"

@@ -725,6 +725,10 @@ class Router:
             lines.append("Note: " + "; ".join(notes) + ".")
         return Reply("\n".join(lines))
 
+    def note_media(self, ids):
+        """Remember files just sent to WhatsApp (they belong to the session used last)."""
+        self.store.add_media(self.store.last, ids)
+
     def _ask(self, name, body, attachments, io=None, mode=CHAT, model=None):
         sess = self.store.get(name)
         if sess and sess["backend"] != self.backend.name:
@@ -740,6 +744,7 @@ class Router:
                 shutil.move(a.path, dest)
                 a.path = dest
             moved.append(a)
+        self.store.add_media(name, [a.media_id for a in moved if a.media_id])  # so !delete can remove them from WhatsApp
         sid = sess["id"] if sess else None
         prompt = compose_prompt(body, moved)
         blind = [a.name for a in moved if a.kind == "image"] if not self.backend.supports_images() else []
