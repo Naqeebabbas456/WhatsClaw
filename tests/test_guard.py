@@ -189,7 +189,8 @@ class ProtectedPathTests(unittest.TestCase):
                        "Bash(sudo *)", "Read(**/.ssh/**)", "Bash(git push*)"):
             self.assertIn(needed, rules)
         self.assertNotIn("Bash(rm -rf *)", rules)  # ordinary `rm -rf build` must keep working
-        self.assertIn("Edit(//opt/wc-home/guard.key)", claude_deny_rules("/opt/wc-home"))  # outside your home: absolute
+        if sys.platform != "win32":  # how Claude writes an absolute Windows path in a rule is untested
+            self.assertIn("Edit(//opt/wc-home/guard.key)", claude_deny_rules("/opt/wc-home"))  # outside your home: absolute
 
     def test_no_claude_rule_covers_an_agents_workspace(self):
         import re

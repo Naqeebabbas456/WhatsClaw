@@ -61,7 +61,7 @@ class FakeCodexTest(unittest.TestCase):
         from whatsclaw.media import Attachment
         img = Attachment(path="/tmp/x.png", name="x.png", mime="image/png", kind="image")
         self.b.ask("look", None, attachments=[img])
-        self.assertIn("-i /tmp/x.png --json", open(self.log).read())
+        self.assertIn("-i %s --json" % os.path.abspath("/tmp/x.png"), open(self.log).read())
 
 
 if __name__ == "__main__":

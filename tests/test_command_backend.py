@@ -15,6 +15,8 @@ from whatsclaw.sessions import SessionStore
 
 FAKE = r'''
 import json, os, sys
+sys.stdout.reconfigure(encoding="utf-8")   # the Windows console default (cp1252) can't print Urdu or emoji
+sys.stdin.reconfigure(encoding="utf-8")
 argv, stdin = sys.argv[1:], ""
 if "--stdin" in argv:
     stdin = sys.stdin.read()

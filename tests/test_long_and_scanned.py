@@ -30,8 +30,8 @@ class Base(unittest.TestCase):
 
     def att(self, name, data, kind="document", mime="application/octet-stream"):
         p = os.path.join(self.inbox, name)
-        with open(p, "wb" if isinstance(data, bytes) else "w") as f:
-            f.write(data)
+        with open(p, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
         return Attachment(p, name, mime, kind)
 
 
