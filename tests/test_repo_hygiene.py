@@ -3,6 +3,7 @@ import glob
 import os
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -132,7 +133,7 @@ class RulesetTests(unittest.TestCase):
         self.assertEqual(subprocess.run(["bash", "-n", script]).returncode, 0)
 
 
-@unittest.skipUnless(shutil.which("bash"), "needs bash")
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "a bash script for the maintainer's Mac or Linux")
 class ApplyScriptTests(unittest.TestCase):
     """--apply is run against a pretend `gh` that only writes down what it was asked, so GitHub is never touched."""
 
@@ -199,6 +200,14 @@ exit 0
         done = self.run_script("--apply")
         self.assertIn("skip  ruleset protect-main already exists", done.stdout)
         self.assertIn("ok    ruleset protect-release-tags", done.stdout)
+
+    def test_rulesets_can_be_left_for_later(self):
+        self.fake_gh()
+        done = self.run_script("--apply", "--skip-rulesets")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skip  rulesets", done.stdout)
+        self.assertFalse([l for l in self.calls() if l.startswith("CALL") and "/rulesets" in l])
+        self.assertTrue([l for l in self.calls() if "private-vulnerability-reporting" in l])
 
     def test_unknown_arguments_are_refused(self):
         self.fake_gh()

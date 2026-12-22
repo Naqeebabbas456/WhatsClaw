@@ -5,12 +5,15 @@
 #   scripts/harden_github.sh                      show the plan
 #   scripts/harden_github.sh --apply              do it
 #   scripts/harden_github.sh --apply OWNER/REPO   for another repository
+#   scripts/harden_github.sh --apply --skip-rulesets   everything except the rulesets (add them once the checks pass)
 set -u
 APPLY=0
+SKIP_RULESETS=0
 REPO="Naqeebabbas456/WhatsClaw"
 for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
+    --skip-rulesets) SKIP_RULESETS=1 ;;
     */*) REPO="$arg" ;;
     *) echo "unknown argument: $arg"; exit 2 ;;
   esac
@@ -56,6 +59,7 @@ step "Actions: a person must approve workflow runs from every outside contributo
   -X PUT "repos/$REPO/actions/permissions/fork-pr-contributor-approval"
 
 for file in main tags; do
+  [ "$SKIP_RULESETS" -eq 1 ] && { echo "skip  rulesets (--skip-rulesets)"; break; }
   name="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['name'])" "$HERE/.github/rulesets/$file.json")"
   if [ "$APPLY" -eq 1 ] && gh api "repos/$REPO/rulesets" --jq '.[].name' 2>/dev/null | grep -qx "$name"; then
     echo "skip  ruleset $name already exists (edit it on GitHub, or delete it and run again)"
