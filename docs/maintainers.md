@@ -37,6 +37,15 @@ if the ruleset asks for a check that no workflow produces.
 After that, change `main` like anyone else would: make a branch, push it, open a pull request, wait for the checks, and
 squash-merge it.
 
+## Accepted advisories
+
+The dependency audit (`pip-audit`) must pass before a merge. A known flaw is ignored only when it can't be reached from
+WhatsClaw, and only here, with the reason, so it can't be forgotten. Every ignored id in `audit.yml` must be listed:
+
+| Advisory | Package | Why it is accepted | Remove when |
+|---|---|---|---|
+| CVE-2026-137940 | Pillow 13.0.0 | `ImageMath` can crash on a crafted image. Pillow comes in through `fpdf2` and `python-pptx`; WhatsClaw and those two never call `ImageMath`. No fixed version existed on 2026-12-22. | a fixed Pillow is released (Dependabot will propose it) |
+
 ## By hand
 
 - **Your account.** Turn on two-factor sign-in with a passkey or a security key. A stolen login defeats every rule above.

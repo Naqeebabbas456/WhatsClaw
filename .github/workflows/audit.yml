@@ -22,4 +22,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pip-audit==2.10.1
-      - run: pip-audit .
+      # CVE-2026-137940: Pillow's ImageMath can crash on a crafted image. Pillow is here only through fpdf2 and
+      # python-pptx, and nothing in WhatsClaw or those two calls ImageMath. No fixed Pillow exists yet.
+      # It is listed in docs/maintainers.md. Remove the flag as soon as a fixed version is released.
+      - run: pip-audit . --ignore-vuln CVE-2026-137940

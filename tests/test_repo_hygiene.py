@@ -61,6 +61,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(names, name)
             self.assertEqual(jobs.count("timeout-minutes:"), len(names), name)
 
+    def test_every_ignored_advisory_is_explained_in_the_maintainers_page(self):
+        ignored = set()
+        for path in workflows():
+            ignored |= set(re.findall(r"--ignore-vuln\s+(\S+)", read(".github", "workflows", os.path.basename(path))))
+        self.assertTrue(ignored)
+        page = read("docs", "maintainers.md")
+        for advisory in ignored:
+            self.assertIn(advisory, page, f"{advisory} is ignored in a workflow but not explained in docs/maintainers.md")
+
     def test_dependabot_watches_the_actions_and_the_python_packages(self):
         text = read(".github", "dependabot.yml")
         self.assertIn("package-ecosystem: github-actions", text)
