@@ -134,6 +134,7 @@ class RulesetTests(unittest.TestCase):
         self.assertEqual(tags["bypass_actors"], [])
         self.assertTrue({"deletion", "non_fast_forward", "update"} <= {r["type"] for r in tags["rules"]})
 
+    @unittest.skipIf(sys.platform == "win32", "a bash script for the maintainer's Mac or Linux")
     def test_the_apply_script_only_prints_unless_told(self):
         import subprocess
         script = os.path.join(ROOT, "scripts", "harden_github.sh")

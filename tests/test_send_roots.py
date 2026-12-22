@@ -40,7 +40,7 @@ class RootsTests(unittest.TestCase):
             os.makedirs(folder)
 
     def make(self, folder, name, data=b"x"):
-        path = os.path.join(folder, name)
+        path = os.path.join(folder, *name.split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(data)

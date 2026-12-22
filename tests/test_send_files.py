@@ -25,7 +25,7 @@ class Tmp(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.d, True)
 
     def make(self, rel, data=b"hello"):
-        path = os.path.join(self.d, rel)
+        path = os.path.join(self.d, *rel.split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(data)
@@ -42,8 +42,9 @@ class ParsePathTests(unittest.TestCase):
 
     def test_home_shortcut_and_relative_paths_start_from_the_home_folder(self):
         home = os.path.expanduser("~")
-        self.assertEqual(sendfiles.parse_path("~/Desktop/a.pdf"), os.path.join(home, "Desktop", "a.pdf"))
-        self.assertEqual(sendfiles.parse_path("Desktop/a.pdf"), os.path.join(home, "Desktop", "a.pdf"))
+        want = os.path.join(home, "Desktop", "a.pdf")
+        self.assertEqual(os.path.normpath(sendfiles.parse_path("~/Desktop/a.pdf")), want)   # Windows may keep a "/"
+        self.assertEqual(os.path.normpath(sendfiles.parse_path("Desktop/a.pdf")), want)
 
 
 class CheckTests(Tmp):

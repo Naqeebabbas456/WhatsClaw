@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import shutil
 import tempfile
 import types
@@ -354,6 +355,7 @@ class GuardTests(unittest.TestCase):
         for tool in ("Read", "Edit", "Write"):
             self.assertEqual(self.verdict(tool, file_path=os.path.expanduser("~/.claude/projects/-x/y.jsonl")), "deny", tool)
 
+    @unittest.skipIf(sys.platform == "win32", "the test uses a Unix absolute path (/srv/cfg)")
     def test_a_custom_config_folder_is_covered_too(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/srv/cfg"}):
             policy = Policy()
