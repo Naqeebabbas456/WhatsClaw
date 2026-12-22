@@ -74,6 +74,9 @@ class WorkflowTests(unittest.TestCase):
         text = read(".github", "dependabot.yml")
         self.assertIn("package-ecosystem: github-actions", text)
         self.assertIn("package-ecosystem: pip", text)
+        # grouped, so the two CodeQL steps are always bumped together in one pull request
+        self.assertEqual(text.count("groups:"), 2)
+        self.assertRegex(text, r'(?s)package-ecosystem: github-actions.*?groups:\n\s+actions:\n\s+patterns: \["\*"\]')
 
 
 class MaintainerPageTests(unittest.TestCase):
