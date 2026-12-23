@@ -20,7 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest is now Ubuntu 26.04, which has no Python 3.9 build; 24.04 does.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macos-latest is now macOS 26, whose free runner pool is small: jobs waited in the queue until they were
+        # cancelled. macos-15 has more room. The macOS jobs still run on every change but are not required to merge.
+        os: [ubuntu-24.04, windows-latest, macos-15]
         python: ["3.9", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:

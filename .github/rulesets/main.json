@@ -2,12 +2,25 @@
   "name": "protect-main",
   "target": "branch",
   "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
+  },
   "bypass_actors": [],
   "rules": [
-    { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    { "type": "required_linear_history" },
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "required_linear_history"
+    },
     {
       "type": "pull_request",
       "parameters": {
@@ -16,7 +29,10 @@
         "require_code_owner_review": false,
         "require_last_push_approval": false,
         "required_review_thread_resolution": true,
-        "allowed_merge_methods": ["squash", "rebase"]
+        "allowed_merge_methods": [
+          "squash",
+          "rebase"
+        ]
       }
     },
     {
@@ -24,13 +40,27 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "scan" },
-          { "context": "analyze" },
-          { "context": "pip-audit" },
-          { "context": "test (ubuntu-24.04, 3.9)" },
-          { "context": "test (ubuntu-24.04, 3.12)" },
-          { "context": "test (macos-latest, 3.9)" },
-          { "context": "test (macos-latest, 3.12)" }
+          {
+            "context": "scan"
+          },
+          {
+            "context": "analyze"
+          },
+          {
+            "context": "pip-audit"
+          },
+          {
+            "context": "test (ubuntu-24.04, 3.9)"
+          },
+          {
+            "context": "test (ubuntu-24.04, 3.12)"
+          },
+          {
+            "context": "test (windows-latest, 3.9)"
+          },
+          {
+            "context": "test (windows-latest, 3.12)"
+          }
         ]
       }
     }

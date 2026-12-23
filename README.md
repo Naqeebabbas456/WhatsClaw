@@ -140,8 +140,8 @@ The full list is in [Commands](docs/commands.md), and `whatsclaw --help` shows e
 | | Status |
 |---|---|
 | **macOS** | Works. This is where it is built and used, and the tests pass in CI. |
-| **Linux** | The tests pass in CI on Python 3.12. Not used against WhatsApp by the author yet. |
-| **Windows** | **Not supported yet.** Some tests fail in CI on Windows. Expect problems. |
+| **Linux** | The tests pass in CI on Python 3.9 and 3.12. Not used against WhatsApp by the author yet. |
+| **Windows** | The tests pass in CI on Python 3.9 and 3.12, but it has never been used against WhatsApp, and a few safety checks (such as how Claude writes a rule for a Windows path) are untested there. Expect rough edges. |
 
 This is an early release (version 0.3). The test suite uses fake programs and the real `claude` CLI, and does not talk to a
 live WhatsApp account, so try it with a spare agent first. The Codex backend has not been run against a signed-in
