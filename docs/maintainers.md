@@ -12,7 +12,7 @@ The rules live in files you can review, and one script applies them on GitHub.
 | **Nobody else can write to the repository** | Only the owner has write access. A stranger can fork and open a pull request, but cannot push or merge. Leave *Settings → Collaborators* empty. |
 | **A ruleset on `main`** (`.github/rulesets/main.json`) | No direct pushes (everything goes through a pull request), no force-push, no deleting the branch, a straight history, every conversation resolved, and the checks below must pass on an up-to-date branch. It has no bypass list, so it applies to the owner too. |
 | **A ruleset on `v*` tags** (`.github/rulesets/tags.json`) | A published release tag can't be moved or deleted. |
-| **Required checks** | Tests on Linux and Windows (Python 3.9 and 3.12), the secret scan, CodeQL, and the dependency audit. The macOS tests run on every change too, but are not required: GitHub's free macOS runners can queue for a long time, and a queued job would block every merge. Look at them before you merge. |
+| **Required checks** | Tests on Linux and Windows (Python 3.9 and 3.12), the secret scan, CodeQL, and the dependency audit. There is no macOS job: GitHub's free macOS runners never started ours (they waited in the queue until cancelled), so the maintainer runs the whole suite on his Mac before each commit instead. |
 | **Read-only workflows** | Every workflow's token can only read the code. Actions are pinned to a full commit, so a moved tag can't change what runs. Pull requests from forks never get secrets. |
 | **Outside contributors need approval** | A workflow from a first-time or outside contributor does not run until you approve it. |
 | **Secret scanning with push protection** | GitHub refuses a push that contains a known kind of key. `scripts/check_secrets.py` runs as well, in CI and as an optional commit hook. |
@@ -55,8 +55,8 @@ WhatsClaw, and only here, with the reason, so it can't be forgotten. Every ignor
 - **A second maintainer.** GitHub does not let you approve your own pull request, so the ruleset asks for no approvals.
   If you add someone you trust, raise `required_approving_review_count` to 1 and turn on `require_code_owner_review`
   (`.github/CODEOWNERS` already lists the files that matter most).
-- **macOS.** If GitHub's macOS runners become dependable, add `test (macos-15, 3.9)` and `test (macos-15, 3.12)` to the
-  ruleset's required checks.
+- **macOS.** If GitHub's macOS runners become dependable, add `macos-15` to the matrix in `ci.yml`, then add
+  `test (macos-15, 3.9)` and `test (macos-15, 3.12)` to the ruleset's required checks.
 
 ## If a key leaks
 
