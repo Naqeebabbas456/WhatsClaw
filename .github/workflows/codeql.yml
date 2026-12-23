@@ -19,13 +19,13 @@ jobs:
       contents: read
       security-events: write   # only this job may publish findings to the Security tab
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: python
           build-mode: none
-      - uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:python"
