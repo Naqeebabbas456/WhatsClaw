@@ -43,6 +43,9 @@ installed version differs). When you re-test against a newer one, change that co
   Do not add `Co-Authored-By` or "Generated with" lines to commits or pull requests. This is the maintainer's rule.
 - Never write, print or log an API key, token or password. Keys live in `~/.whatsclaw/keys/`.
 - Do not weaken the guards. `whatsclaw allow-dangerous`, `allow-send` and `deps --install` must stay possible only for a person at a terminal, never for an agent.
+- `main` is protected on GitHub: a direct push is refused. Work on a branch (`git switch -c topic`), push it, open a pull
+  request, wait for the required checks (Linux and Windows tests, secret scan, CodeQL, dependency audit), then
+  squash-merge. The branch is deleted on merge. `docs/maintainers.md` explains the rules and how they are applied.
 - Do not push or publish anything without the maintainer's say-so.
 
 ## Writing anything a WhatsApp user will read

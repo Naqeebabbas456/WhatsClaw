@@ -8,6 +8,18 @@ Thank you for helping. A few rules keep a tool that can run commands for an AI a
 - The maintainer reviews and merges every pull request. The checks (tests, secret scan, CodeQL, dependency audit)
   must pass first.
 - Small, focused pull requests are merged faster than big ones. One feature or fix per pull request.
+- A pull request needs these checks to pass: the tests on Linux and Windows (Python 3.9 and 3.12), the secret scan,
+  CodeQL, and the dependency audit. It is squash-merged, and its branch is deleted afterwards.
+
+To send a change (the same steps work for the maintainer, because the rule on `main` has no exceptions):
+
+```
+git switch -c my-change          # a branch, never main
+# edit, run the tests, commit
+git push -u origin my-change     # contributors push to their fork instead
+```
+
+Then open a pull request on GitHub.
 
 ## Set up
 
