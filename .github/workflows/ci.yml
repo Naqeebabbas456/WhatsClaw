@@ -20,7 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest is now Ubuntu 26.04, which has no Python 3.9 build; 24.04 does.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # No macOS here: GitHub's free macOS runners never started our jobs (macos-latest and macos-15 both waited in
+        # the queue until they were cancelled), which left every run red. The maintainer builds on a Mac and runs the
+        # whole suite there before each commit. Add macos-15 back when the runners are dependable.
+        os: [ubuntu-24.04, windows-latest]
         python: ["3.9", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:

@@ -314,7 +314,10 @@ class NameLookupTests(Tmp):
 
     def test_quotes_escapes_and_letter_case_do_not_matter(self):
         p = self.make("Desktop/My CV.pdf", b"%PDF")
-        for text in ('!send "my cv.pdf"', "!send My\\ CV.pdf", "!send MY CV.PDF"):
+        texts = ['!send "my cv.pdf"', "!send MY CV.PDF"]
+        if sys.platform != "win32":   # on Windows a backslash is the path separator, not a shell escape
+            texts.append("!send My\\ CV.pdf")
+        for text in texts:
             self.assertEqual([f.path for f in self.router().handle(text).files], [p], text)
 
     def test_nothing_found_says_where_it_looked_and_how_to_give_a_path(self):
