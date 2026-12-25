@@ -39,7 +39,8 @@ token_keyring = true        # the key is in the system keychain (pip install key
 Per-agent settings: `name` (lowercase letters, digits, `-`, `_`), `account`, `backend`, `model`,
 `system_prompt` (replaces the default persona; the safety rules and file protocol stay), `tools`
 (`"read"` lets the agent view images and PDFs inside its own session folder; `"none"` turns tools off),
-`stt`, `claude_tokens`. Any other key is passed to the backend as a setting (for example `timeout`, `binary`).
+`stt`, `claude_tokens`, `live_socket` (`false` stops a terminal from attaching with `whatsclaw attach`; on by default,
+and it can also go under `[defaults]`). Any other key is passed to the backend as a setting (for example `timeout`, `binary`).
 
 `claude_tokens` (claude-cli agents only, at most three, set per agent and never inherited from `[defaults]`) lists
 Claude tokens to use one after another, each as `"env:VARIABLE_NAME"` or `"file:/path/to/file"`:

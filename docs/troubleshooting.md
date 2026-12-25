@@ -100,6 +100,18 @@ Only the answer and the questions that need your yes or no reach the chat. Every
 A MacBook sleeps when the lid closes, and WhatsClaw stops with it. Keep the lid open (and use
 `caffeinate -i whatsclaw run`), or run WhatsClaw on a computer that stays on.
 
+## `whatsclaw attach` says WhatsClaw isn't running, or can't attach
+
+`attach` joins an agent that is already running, so start `whatsclaw run` first (in another terminal window). Then:
+- **"isn't running for this agent":** the agent is stopped, is still starting, or is disabled. `whatsclaw doctor` says
+  whether live terminals are on, and how many are attached now.
+- **"turned off":** `live_socket = false` is set for that agent. Remove it, then restart `whatsclaw run`.
+- **"too long for a Unix socket":** set `WHATSCLAW_HOME` to a shorter folder path.
+- **Windows:** not supported yet, because Python's standard library has no Unix sockets there. The rest of WhatsClaw works.
+- **"can't be run by an agent" or "needs a real terminal":** run it yourself in a normal terminal window, not from
+  inside an agent or a script.
+- **A window left open somewhere:** `whatsclaw detach`, or send `!detach` in WhatsApp.
+
 ## Windows
 
 Windows is the least tested. CI runs the tests there, but nobody has run WhatsClaw against WhatsApp on Windows yet. If

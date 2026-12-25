@@ -102,9 +102,15 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 | `!resume`, `!resume 2`, `!resume ID` | List your sessions, switch to one, or carry on a Claude session from your terminal (`whatsclaw allow-resume` first). |
 | `!sessions`, `!forget work`, `!delete work` | List your sessions, stop resuming one, or delete one for good (asks first). |
 | `!stop` | Cancels the running task. |
+| `!terminal`, `!detach` | Say how many terminals are attached, or disconnect them (see below). |
 | `!help` | Shows every command. |
 
 Every reply starts with a small tag such as `[@work · auto]`, then a blank line, then the answer.
+
+**Prefer your keyboard?** With `whatsclaw run` going, open another terminal and run `whatsclaw attach`. You see the
+chat live, every tool the agent runs and every approval question, and what you type goes into the same session.
+Answer `yes` or `no` in either place. Ctrl+C stops the task; Ctrl+D leaves, and the session carries on
+(macOS and Linux). More in [Security](docs/security.md#live-terminal-whatsclaw-attach).
 The full list is in [Commands](docs/commands.md), and `whatsclaw --help` shows every terminal command.
 
 ## Documentation

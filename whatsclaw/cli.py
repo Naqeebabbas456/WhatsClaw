@@ -62,6 +62,7 @@ def epilog(home):
         "  ask for changes and the edited file comes back to you in WhatsApp.",
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
         "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume",
+        "From the keyboard (with whatsclaw run going; macOS and Linux):\n  whatsclaw attach      watch the chat live and type into the same session (Ctrl+D leaves)\n  whatsclaw detach      disconnect every attached terminal",
         chat_section(),
         _config_hint(home),
     ])
