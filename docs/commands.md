@@ -94,6 +94,13 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `!model name MODEL` | set another session's model |
 | `!models` | list the models you can pick and the default |
 
+**Terminal**
+
+| Send | What it does |
+|---|---|
+| `!terminal` | say how many terminals are attached to this agent (see `whatsclaw attach`) |
+| `!detach` | disconnect every attached terminal; the session keeps running |
+
 **Info**
 
 | Send | What it does |

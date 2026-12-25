@@ -17,6 +17,8 @@ from .whatsapp import AuthError, PollConflict, iter_messages
 TYPING_REFRESH = 20  # seconds; WhatsApp hides the typing indicator after 25s
 CONFLICT_WAIT = 30   # seconds to back off when another poller owns this key
 PROGRESS_EVERY = 10  # seconds between progress messages in a stream session (WhatsApp allows 12 sends a minute)
+BUSY_TERMINAL = "A task you started in the terminal is still running. Wait for it, or send !stop."
+BUSY_PHONE = "A task is still running (started from the phone or the terminal). Wait for it, or type !stop."
 
 
 def _stderr(message):
@@ -91,7 +93,9 @@ class Bot:
                  show_tools=False, hub=None):
         self.client, self.router, self.state, self.staging = client, router, state, staging
         self.hub = hub if hub is not None else Hub()  # a feed of everything said and done, for `whatsclaw attach`
-        self.owner = None  # who the phone chat is with: the last person who messaged this agent
+        self.owner = getattr(state, "owner", None)  # who the phone chat is with: the last person who messaged this agent
+        self.live = None  # the LiveServer for attached terminals, set by the runtime (None: terminals are off)
+        self._chat_busy = threading.Lock()  # one plain chat turn at a time, whether it came from the phone or a terminal
         self.transcriber = transcriber
         self.log = log
         self.limiter = limiter or contextlib.nullcontext()  # shared cap on simultaneous AI calls
@@ -205,12 +209,17 @@ class Bot:
                         need_ack.append(sender)
                         return
                 self.owner = sender
+                self.state.set_owner(sender)
                 self.hub.publish("message", "phone", text, self._session())
+                if self.terminal_command(sender, text):
+                    return
                 if self.special(m, sender, text):
                     return
                 files, self.waiting[sender] = self.waiting.get(sender, []), []
-                with self.limiter:
-                    reply = self.router.handle(text, files)
+                reply = self._chat(text, files)
+                if reply is None:
+                    self.client.send_text(sender, BUSY_TERMINAL)
+                    return
         except TranscribeError as e:
             self.client.send_text(sender, str(e))
             return
@@ -220,12 +229,18 @@ class Bot:
             return
         self.deliver(sender, reply, heard)
 
-    def deliver(self, sender, reply, heard=None):
+    def deliver(self, sender, reply, heard=None, to_phone=True):
+        """Send a reply to the phone (unless to_phone is False) and put it in the feed for attached terminals."""
         reply.text = to_whatsapp(reply.text)
         if heard:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
             self.hub.publish("reply", "agent", reply.text, self._session())
+        if not to_phone or not sender:
+            if reply.files:
+                names = ", ".join(f.name for f in reply.files)
+                self.hub.publish("notice", "system", f"Files made but not sent to the phone: {names}", self._session())
+            return
         if reply.text:
             self.client.send_text(sender, reply.text)
         for n, f in enumerate(reply.files):
@@ -296,15 +311,18 @@ class Bot:
             return True
         return False
 
-    def stream_turn(self, message_id, sender, text, files, handle):
-        """One stream turn, in its own thread so the poll loop keeps running and can deliver yes/no answers."""
-        progress = Progress((lambda t: self.client.send_text(sender, t)) if self.show_tools else (lambda t: None),
-                            self.progress_every)
+    def stream_turn(self, message_id, sender, text, files, handle, to_phone=True):
+        """One stream turn, in its own thread so the poll loop keeps running and can deliver yes/no answers.
+        Started from the phone (message_id set) or from a terminal (message_id None; to_phone False when --quiet).
+        Approval questions always go to the phone too (when it is known), so a question is never left unseen."""
+        progress = Progress((lambda t: self.client.send_text(sender, t)) if self.show_tools and to_phone and sender
+                            else (lambda t: None), self.progress_every)
         session = self._session()
 
         def notify(t):
             self.hub.publish("approval" if t.startswith("\U0001F510") else "notice", "agent", t, session)
-            self.client.send_text(sender, t)
+            if sender:
+                self.client.send_text(sender, t)
 
         self.gate.notify = notify
 
@@ -319,7 +337,7 @@ class Bot:
 
         io = TurnIO(decide=decide, progress=tool_seen, handle=handle, record=self.gate.record)
         try:
-            with Typing(self.client, message_id, self.typing_every, self.log):
+            with (Typing(self.client, message_id, self.typing_every, self.log) if message_id else contextlib.nullcontext()):
                 reply = self.router.handle(text, files, io=io)
             if io.visible:
                 progress.flush()  # modes that never ask: show everything that ran, before the answer
@@ -327,16 +345,118 @@ class Bot:
             if io.visible:
                 progress.flush()
             if handle.cancelled:
-                self.client.send_text(sender, f"Task stopped ({handle.reason})." if handle.reason else "Task stopped.")
+                self._tell(sender, f"Task stopped ({handle.reason})." if handle.reason else "Task stopped.", to_phone)
             else:
                 self.log(f"stream turn error: {e!r}")
-                self.client.send_text(sender, f"Sorry, the task hit an error ({type(e).__name__}: {str(e)[:200]}). "
-                                               "Send your message again or !stop.")
+                self._tell(sender, f"Sorry, the task hit an error ({type(e).__name__}: {str(e)[:200]}). "
+                                   "Send your message again or !stop.", to_phone)
             return
         finally:
             with self._active_lock:
                 self.active = None
         try:
-            self.deliver(sender, reply)
+            self.deliver(sender, reply, to_phone=to_phone)
         except Exception as e:  # noqa: BLE001
             self.log(f"could not deliver stream reply: {e!r}")
+
+    # -- terminals attached with `whatsclaw attach` -----------------------------------------------------------
+    def _chat(self, text, files=()):
+        """One plain chat turn through the router, or None when another one is already running. The router keeps
+        small bits of state, so a phone message and a terminal message never run at the same moment."""
+        if not self._chat_busy.acquire(blocking=False):
+            return None
+        try:
+            with self.limiter:
+                return self.router.handle(text, files)
+        finally:
+            self._chat_busy.release()
+
+    def _tell(self, sender, text, to_phone=True):
+        """A short system message: always to attached terminals, and to the phone unless told not to."""
+        self.hub.publish("notice", "system", text, self._session())
+        if to_phone and sender:
+            try:
+                self.client.send_text(sender, text)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"could not send a notice: {e!r}")
+
+    def terminal_command(self, sender, text):
+        """!terminal and !detach from the phone. True when the message was one of them."""
+        low = text.strip().lower()
+        if low not in ("!terminal", "!detach"):
+            return False
+        if self.live is None:
+            self.client.send_text(sender, "Live terminals are turned off for this agent (live_socket = false in config.toml, "
+                                          "or this computer can't do them).")
+            return True
+        if low == "!terminal":
+            n = self.live.clients
+            self.client.send_text(sender, "No terminal is attached. On the computer: whatsclaw attach" if not n else
+                                  f"{n} terminal{'s are' if n != 1 else ' is'} attached. Send !detach to disconnect "
+                                  f"{'them' if n != 1 else 'it'}; the session keeps running.")
+        else:
+            n = self.live.detach_all("detached from the phone")
+            self.client.send_text(sender, "No terminal was attached." if not n else
+                                  f"Detached {n} terminal{'s' if n != 1 else ''}. The session keeps running here.")
+        return True
+
+    def terminal_stop(self):
+        """Ctrl+C in an attached terminal: the same as !stop."""
+        with self._active_lock:
+            handle = self.active
+        if handle is None or self.gate is None:
+            self._tell(self.owner, "Nothing is running.", to_phone=False)
+            return
+        handle.cancel()
+        self.gate.broker.cancel()
+        self._tell(self.owner, "Stopping the running task (from the terminal).")
+
+    def terminal_say(self, text, quiet=False):
+        """A message typed in an attached terminal. Returns at once; anything slow runs in a thread.
+        It goes into the same session as the phone's messages. Replies reach the terminal and, unless quiet, the phone."""
+        text = (text or "").strip()
+        if not text:
+            return
+        session = self._session()
+        self.hub.publish("message", "terminal", text, session)
+        if self.gate is not None:
+            answer = self.gate.broker.intercept(text)  # yes / no / always for an open approval, from either side
+            if answer is not None:
+                if answer:
+                    self._tell(self.owner, f"{answer} (answered in the terminal)")  # the phone is told even when quiet
+                return
+            if text.lower() == "!stop":
+                self.terminal_stop()
+                return
+            if text.lower() == "!pending":
+                req = self.gate.broker.pending
+                self._tell(self.owner, f"Waiting for you: #{req.number} [@{req.session}] {req.summary[:300]}\nReply yes / no / always."
+                           if req else "No approval is waiting.", to_phone=False)
+                return
+        if not quiet and self.owner:
+            try:
+                self.client.send_text(self.owner, f"\U0001F4BB {text}")  # so the phone chat reads sensibly
+            except Exception as e:  # noqa: BLE001
+                self.log(f"could not mirror a terminal message: {e!r}")
+        threading.Thread(target=self._terminal_turn, args=(text, quiet), name="terminal-turn", daemon=True).start()
+
+    def _terminal_turn(self, text, quiet):
+        to_phone, sender = not quiet, self.owner
+        try:
+            if self.gate is not None and self.router.wants_stream(text):
+                with self._active_lock:
+                    if self.active is not None:
+                        self._tell(sender, BUSY_PHONE, to_phone=False)
+                        return
+                    self.active = handle = TurnHandle()
+                threading.Thread(target=self.stream_turn, args=(None, sender, text, [], handle, to_phone),
+                                 name="terminal-stream", daemon=True).start()
+                return
+            reply = self._chat(text)
+            if reply is None:
+                self._tell(sender, BUSY_PHONE, to_phone=False)
+                return
+            self.deliver(sender, reply, to_phone=to_phone)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"terminal turn error: {e!r}")
+            self._tell(sender, f"Sorry, that hit an error ({type(e).__name__}).", to_phone=False)

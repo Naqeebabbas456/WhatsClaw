@@ -41,6 +41,8 @@ CHAT = [
     ("Models: pick the model for a session", "!model", "show this session's model and effort"),
     ("Models: pick the model for a session", "!model name MODEL", "set another session's model"),
     ("Models: pick the model for a session", "!models", "list the models you can pick and the default"),
+    ("Terminal", "!terminal", "say how many terminals are attached to this agent (whatsclaw attach, on the computer)"),
+    ("Terminal", "!detach", "disconnect every attached terminal (the session keeps running)"),
     ("Info", "!agents", "list the agents running on this computer"),
     ("Info", "!token", "show which Claude token is in use and which are at their limit"),
     ("Info", "!help", "show this list"),
