@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, deps, manage
+from . import __version__, attach, deps, manage
 from .backends import available
 from .commands import backends_help, chat_help, files_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
@@ -225,6 +225,25 @@ def build_parser(home=None):
     tok.add_argument("--env", metavar="NAME", help="add: use this environment variable instead of pasting the token")
     tok.add_argument("--yes", action="store_true", help="remove: don't ask first")
     tok.set_defaults(func=lambda args, home: manage.cmd_claude_token(args, home))
+
+    att = sub.add_parser("attach", formatter_class=raw,
+                         help="watch an agent's chat live in this terminal, and type into the same session",
+                         description="Join the session that is running inside 'whatsclaw run' (start that first). You see what\n"
+                                     "the phone says, what the agent answers, every tool it runs and every approval it asks for.\n"
+                                     "What you type goes into the same session. Answer approvals with yes, no or always, here or on\n"
+                                     "the phone. Ctrl+C stops the running task. Ctrl+D (or /detach) leaves; the session, any task\n"
+                                     "and the phone chat carry on. Needs macOS or Linux and a real terminal.",
+                         epilog="Examples:\n  whatsclaw attach\n  whatsclaw attach work --quiet\n\n"
+                                "--quiet keeps what you type, and the replies to it, off the phone. Approval questions still go\n"
+                                "to both, so one is never left unseen.")
+    att.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    att.add_argument("--quiet", action="store_true", help="keep your messages and their replies off the phone")
+    att.add_argument("--replay", type=int, default=20, metavar="N", help="how many recent events to show first (default 20)")
+    att.set_defaults(func=lambda args, home: attach.cmd_attach(args, home))
+
+    det = sub.add_parser("detach", help="disconnect every terminal attached to an agent (the session keeps running)")
+    det.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    det.set_defaults(func=lambda args, home: attach.cmd_detach(args, home))
 
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
     hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")

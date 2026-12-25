@@ -131,6 +131,32 @@ class Bot:
             self.log(f"clean-up failed: {e!r}")
 
     def run(self):
+        self._start_live()
+        try:
+            self._loop()
+        finally:
+            self._stop_live()
+
+    def _start_live(self):
+        """Open the socket `whatsclaw attach` connects to. If that can't be done, carry on without it."""
+        if self.live is None:
+            return
+        try:
+            ok, why = self.live.start()
+        except Exception as e:  # noqa: BLE001  (another process holds the socket, a folder problem ...)
+            ok, why = False, str(e)
+        if not ok:
+            self.log(f"live terminals are off: {why}")
+            self.live = None
+
+    def _stop_live(self):
+        if self.live is not None:
+            try:
+                self.live.stop()
+            except Exception as e:  # noqa: BLE001
+                self.log(f"could not close the live socket cleanly: {e!r}")
+
+    def _loop(self):
         while not self.stop.is_set():
             self.tidy()
             try:
