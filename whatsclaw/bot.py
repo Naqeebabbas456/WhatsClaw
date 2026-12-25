@@ -7,6 +7,7 @@ import time
 
 from .approvals import short
 from .backends.base import TurnHandle
+from .hub import Hub
 from .media import SUPPORTED_KINDS, UNSUPPORTED_HELP, caption_of, save_inbound
 from .stt import TranscribeError
 from .router import TurnIO
@@ -87,8 +88,10 @@ class Bot:
     def __init__(self, client, router, state, staging, max_age=900, now=time.time, typing_every=TYPING_REFRESH,
                  transcriber=None, log=_stderr, limiter=None, stop=None, conflict_wait=CONFLICT_WAIT, gate=None,
                  progress_every=PROGRESS_EVERY, file_gap=0, housekeeping=None, housekeeping_every=6 * 3600,
-                 show_tools=False):
+                 show_tools=False, hub=None):
         self.client, self.router, self.state, self.staging = client, router, state, staging
+        self.hub = hub if hub is not None else Hub()  # a feed of everything said and done, for `whatsclaw attach`
+        self.owner = None  # who the phone chat is with: the last person who messaged this agent
         self.transcriber = transcriber
         self.log = log
         self.limiter = limiter or contextlib.nullcontext()  # shared cap on simultaneous AI calls
@@ -103,6 +106,10 @@ class Bot:
         self._active_lock = threading.Lock()
         self.waiting = {}  # sender -> files received but not yet used in a request
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
+
+    def _session(self):
+        """The session a message belongs to, for the feed. Best effort: the one used last."""
+        return getattr(getattr(self.router, "store", None), "last", "") or ""
 
     def tidy(self):
         """Run the periodic clean-up (old files) at most every few hours; never lets it break the loop."""
@@ -197,6 +204,8 @@ class Bot:
                     if not text.strip():
                         need_ack.append(sender)
                         return
+                self.owner = sender
+                self.hub.publish("message", "phone", text, self._session())
                 if self.special(m, sender, text):
                     return
                 files, self.waiting[sender] = self.waiting.get(sender, []), []
@@ -215,6 +224,8 @@ class Bot:
         reply.text = to_whatsapp(reply.text)
         if heard:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
+        if reply.text:
+            self.hub.publish("reply", "agent", reply.text, self._session())
         if reply.text:
             self.client.send_text(sender, reply.text)
         for n, f in enumerate(reply.files):
@@ -246,6 +257,7 @@ class Bot:
         answer = self.gate.broker.intercept(text)
         if answer is not None:
             if answer:
+                self.hub.publish("notice", "phone", answer, self._session())
                 self.client.send_text(sender, answer)
             return True
         if low == "!stop":
@@ -288,14 +300,24 @@ class Bot:
         """One stream turn, in its own thread so the poll loop keeps running and can deliver yes/no answers."""
         progress = Progress((lambda t: self.client.send_text(sender, t)) if self.show_tools else (lambda t: None),
                             self.progress_every)
-        self.gate.notify = lambda t: self.client.send_text(sender, t)
+        session = self._session()
+
+        def notify(t):
+            self.hub.publish("approval" if t.startswith("\U0001F510") else "notice", "agent", t, session)
+            self.client.send_text(sender, t)
+
+        self.gate.notify = notify
+
+        def tool_seen(tool, tool_input):  # the feed always shows every tool; the chat shows them only if show_tools is on
+            self.hub.publish("tool", "agent", short(tool, tool_input), session)
+            progress.add(tool, tool_input)
 
         def decide(session, tool, tool_input):
             progress.drop_last()
             progress.flush()  # show what happened so far before asking about the next step
             return self.gate.decide(session, tool, tool_input)
 
-        io = TurnIO(decide=decide, progress=progress.add, handle=handle, record=self.gate.record)
+        io = TurnIO(decide=decide, progress=tool_seen, handle=handle, record=self.gate.record)
         try:
             with Typing(self.client, message_id, self.typing_every, self.log):
                 reply = self.router.handle(text, files, io=io)
