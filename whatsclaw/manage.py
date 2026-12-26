@@ -15,6 +15,7 @@ from . import claude_sessions as cs
 from . import claude_tokens as T
 from . import config as C
 from . import guard
+from . import livesocket as L
 from . import models as M
 from . import session_delete as sd
 from .backends import available, make_backend
@@ -372,6 +373,7 @@ def cmd_doctor(args, home, out=print, env=os.environ, client_factory=AgentClient
         _dangerous_status(a, home, show)
         _send_status(a, home, show)
         _resume_status(a, home, show)
+        _live_status(a, home, show)
         if a.stt:
             if importlib.util.find_spec("faster_whisper"):
                 show("ok", "voice notes: faster-whisper installed")
@@ -433,6 +435,26 @@ def _send_status(agent, home, show):
                      f"disallow-send {agent.name}   (then allow-send again if you want it)")
     else:
         show("ok", "sending computer files: !send works in the allowed folders only; the agent can't send them")
+
+
+def _live_status(agent, home, show):
+    """Whether a terminal can attach to this agent, and how many are attached now."""
+    if not agent.live_socket:
+        show("ok", "live terminals: off (live_socket = false)")
+        return
+    data = C.agent_dir(home, agent.name)
+    ok, why = L.available(data)
+    if not ok:
+        show("warn", f"live terminals can't be used here: {why}")
+        return
+    try:
+        client = L.LiveClient(data, status=True)
+    except L.LiveError:
+        show("ok", "live terminals: on (start 'whatsclaw run', then 'whatsclaw attach' to join)")
+        return
+    n = client.hello.get("listeners", 0)
+    client.close()
+    show("ok", f"live terminals: on, {n} attached now")
 
 
 DANGER_WARNING = """\

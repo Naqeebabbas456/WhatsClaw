@@ -15,6 +15,7 @@ class State:
             d = {}
         self.offset = d.get("offset")
         self.handled = list(d.get("handled", []))[-KEEP:]
+        self.owner = d.get("owner") if isinstance(d.get("owner"), str) else None  # who the phone chat is with
 
     def seen(self, message_id):
         return message_id in self.handled
@@ -27,9 +28,14 @@ class State:
         self.offset = offset
         self.save()
 
+    def set_owner(self, owner):
+        if owner and owner != self.owner:
+            self.owner = owner
+            self.save()
+
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"offset": self.offset, "handled": self.handled}, f)
+            json.dump({"offset": self.offset, "handled": self.handled, "owner": self.owner}, f)
         os.replace(tmp, self.path)

@@ -13,6 +13,8 @@ Every command, in two places: the terminal on the computer that runs WhatsClaw, 
 | `whatsclaw remove NAME` | Remove an agent. Its saved key and data are deleted only if you ask (`--delete-key`, `--delete-data`). |
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |
+| `whatsclaw attach [SESSION] [--agent NAME] [--quiet] [--replay N]` | Watch a chat session live in this terminal and type into it, while `whatsclaw run` is going. `SESSION` is the `@name` you made in WhatsApp, so `whatsclaw attach terminal` follows `@terminal` only. With no name you follow the whole agent. `--agent` is needed only with several agents. Ctrl+C stops the running task; Ctrl+D (or `/detach`) leaves. macOS and Linux. See [Live terminal](security.md#live-terminal-whatsclaw-attach). |
+| `whatsclaw detach [NAME]` | Disconnect every terminal attached to an agent (the session keeps running). Safe from anywhere. |
 | `whatsclaw deps [TOOL...] [--install] [--languages]` | Shows LibreOffice, Tesseract and Poppler, and the preferred install commands for this OS (Homebrew, apt/dnf/pacman/zypper, winget or Chocolatey). `--install` runs them after you confirm, and only a human at a terminal can use it. |
 | `whatsclaw claude-token add\|list\|remove` | Add, list or remove the Claude tokens (from `claude setup-token`) an agent uses one after another, moving on when one reaches its usage limit. Adding and removing need a person at a terminal. See [Claude tokens](installation.md#claude-tokens). |
 | `whatsclaw allow-send [NAME]` | Turn on `!send PATH` for an agent: you can then pull any file off this computer into the chat. You must run it yourself in a terminal; it asks you to type a code. |
@@ -93,6 +95,13 @@ Send these to your agent. `whatsclaw help chat` prints the same list in the term
 | `!model` | show this session's model and effort |
 | `!model name MODEL` | set another session's model |
 | `!models` | list the models you can pick and the default |
+
+**Terminal**
+
+| Send | What it does |
+|---|---|
+| `!terminal` | say how many terminals are attached to this agent (see `whatsclaw attach`) |
+| `!detach` | disconnect every attached terminal; the session keeps running |
 
 **Info**
 

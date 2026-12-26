@@ -12,6 +12,8 @@ Each agent has its own key, backend and sessions. See README.md for what it does
   commit. A test runs it on this repository, so a committed key fails the suite.
 - Check `!resume ID` against the real `claude` (uses your login, a few tiny requests, cleans up after itself):
   `python3 scripts/live_check_resume.py`
+- Check the live terminal (a real bot, socket and terminal client over a real `claude` session; a few tiny requests, cleans up):
+  `python3 scripts/live_check_terminal.py`
 - Check `!delete` the same way (two throwaway sessions, deletes one, removes everything it made): `python3 scripts/live_check_delete.py`
 
 ## Where things are
@@ -19,6 +21,9 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `whatsclaw/bot.py` receives messages and sends replies. `router.py` decides what a message means (`@name`, `!command`, `+mode`).
 - `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
+- `hub.py` is the feed of everything said and done (the bot publishes to it); `livesocket.py` is the Unix socket a terminal joins
+  (token + owner-only files); `attach.py` is `whatsclaw attach [SESSION]` / `detach` (a session terminal gets only that session's events; typed text is sent as `@session text`). The bot side (`terminal_say`, shared approvals, one
+  chat turn at a time) is in `bot.py`. Agents must never be able to read `live.token`; keep that guard and its tests.
 - `session_delete.py` deletes one session (plan first, then execute; `!delete`, `whatsclaw sessions delete`); `sessions.py` also keeps WhatsApp media ids per session for it.
 - `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)
   for `!resume`. Anything that unlocks reading them (`allow-resume`) is human-only, like `allow-send`.

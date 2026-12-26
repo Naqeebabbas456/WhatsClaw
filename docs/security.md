@@ -95,6 +95,32 @@ everything first and waits for your `yes` (in a terminal you type the session's 
 - **One small risk.** Claude Code appends to `history.jsonl`. If it changes while WhatsClaw rewrites it, nothing is
   replaced and you are told, so no line is lost.
 
+# Live terminal: whatsclaw attach
+
+`whatsclaw attach terminal` opens a window on one session of a running agent (here `@terminal`, the name you made in
+WhatsApp) so you can watch it from the computer and type into it. Leave the name out to follow the whole agent. Typed
+text goes to that session, and the window shows only that session's messages, replies, tools and approvals. The session stays inside `whatsclaw run`; the terminal is only a view and a keyboard. Leaving it (Ctrl+D or
+`/detach`) closes the window and nothing else.
+
+- **Who can connect.** Only you, on this computer. The agent listens on a Unix socket (`live.sock`) in its own folder,
+  and every connection must present a secret token (`live.token`). Both are readable by your user only, and the token
+  changes every time WhatsClaw starts. Both disappear when it stops.
+- **Agents are kept out.** An agent that could read the token could type into your session as you. Commands naming
+  `live.token` or `live.sock` are refused in every mode, Claude's own deny rules cover them too, `whatsclaw attach` needs a
+  person at a real terminal, and agents can't run any `whatsclaw` command. This is a barrier, not a sandbox: in `+danger`
+  mode an agent has your user's permissions.
+- **What a terminal can do.** Send messages into the session, answer approvals, stop the running task. It can't turn on
+  dangerous mode or sending files, because those need a code typed at a terminal, as before.
+- **What it sees.** The terminal always shows every tool the agent runs, even when the chat hides them (`show_tool_calls`),
+  and every approval question. Messages and replies are not end-to-end encrypted on WhatsApp's side, as always.
+- **Phone and terminal share one session.** One chat turn runs at a time, whichever side started it; the other is told it
+  is busy. Approval questions go to both, and the first answer wins. `--quiet` keeps your typing and its replies off the
+  phone, but approval questions still reach it, so none is left unseen.
+- **Logging.** The audit log records that a terminal attached or detached, never what was typed.
+- **Turn it off.** `live_socket = false` for an agent (or under `[defaults]`) means no socket is ever opened.
+- **Limits.** macOS and Linux only for now (Windows has no Unix sockets in Python's standard library). Up to 8 terminals
+  at once. A terminal that falls far behind is disconnected, and attaching again shows the last events.
+
 # Claude subscription note
 `claude-cli` runs the unmodified `claude` CLI signed in as you, for personal use.
 Anthropic's terms do not allow routing other people's requests through subscription

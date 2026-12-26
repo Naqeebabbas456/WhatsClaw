@@ -145,7 +145,7 @@ class ChatHelpTests(unittest.TestCase):
                    "!resume 2 / !resume name": "!resume nope", "!resume all / !resume ID": "!resume all",
                    "!delete name": "!delete nope"}
         listed = {syntax for _, syntax, _ in CHAT if syntax.startswith("!")}
-        handled_by_the_bot = {"!pending", "!stop"}  # answered before the router (see test_stream_bot)
+        handled_by_the_bot = {"!pending", "!stop", "!terminal", "!detach"}  # answered before the router (see test_stream_bot, test_terminal_sync)
         self.assertEqual(listed - handled_by_the_bot, set(samples))
         for syntax, text in samples.items():
             self.router.handle(text)

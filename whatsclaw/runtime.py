@@ -10,6 +10,7 @@ from .backends import make_backend
 from .bot import Bot
 from .compat import hide_env
 from .config import agent_dir, config_path, effective_model, load_config, resolve_token
+from .livesocket import LiveServer
 from .prompt import build_system
 from .retention import purge
 from .router import Router
@@ -191,8 +192,13 @@ def build_bot(agent, defaults, home, transcriber=None, env=os.environ, warn=None
                     media_deleter=client.delete_media,
                     delete_audit=lambda session, action, outcome: Audit(os.path.join(data, "audit.log")).write(
                         session=session, tool="delete", action=action[:2000], outcome=outcome))
-    return Bot(client, router, State(os.path.join(data, "state.json")),
-               os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
-               transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),
-               housekeeping=lambda: purge(workspaces, agent.keep_files_days), show_tools=agent.show_tool_calls,
-               **bot_options)
+    bot = Bot(client, router, State(os.path.join(data, "state.json")),
+              os.path.join(workspaces, "_incoming"), max_age=int(defaults.get("max_age_seconds", 900)),
+              transcriber=transcriber if agent.stt else None, gate=gate, file_gap=bot_options.pop("file_gap", 2),
+              housekeeping=lambda: purge(workspaces, agent.keep_files_days), show_tools=agent.show_tool_calls,
+              **bot_options)
+    if agent.live_socket:  # started by bot.run(); a terminal joins it with `whatsclaw attach`
+        bot.live = LiveServer(data, bot.hub, agent.name, on_say=bot.terminal_say, on_stop=bot.terminal_stop,
+                              audit=lambda action: Audit(os.path.join(data, "audit.log")).write(
+                                  session="-", tool="terminal", action=action, outcome="ok"))
+    return bot

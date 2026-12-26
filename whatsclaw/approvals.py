@@ -40,12 +40,12 @@ HARD_DENY = [re.compile(p, re.I) for p in (
 # dangerous mode. The agents' working folders live inside the same folder and stay open. (Case-sensitive on
 # purpose: the program is `whatsclaw`; a project folder called WhatsClaw is fine.)
 _FILES = (r"(?:config\.toml(?:\.bak)?|guard\.key|keys(?![\w.-])|(?:agents/[^/\s'\"`]+/)?"
-          r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock))")
+          r"(?:settings\.json|sessions\.json|state\.json|audit\.log|run\.lock|live\.token|live\.sock))")
 GUARDED = [re.compile(p) for p in (
     r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?\s+(add|remove|allow-dangerous|disallow-dangerous|allow-send|disallow-send|allow-resume|disallow-resume|deps|doctor|run|list|help|model)\b",
     r"(^|[\s;&|(/\"'`])whatsclaw(\.exe)?[\"']?(\s|$)",   # any use of the whatsclaw program, however its arguments are written
     r"-m\s+whatsclaw\b", r"allow[-_]dangerous", r"dangerous_auth", r"allow[-_]send", r"send_auth", r"allow[-_]resume", r"resume_auth",
-    r"guard\.key", r"[/\\]\.claude[/\\]projects",
+    r"guard\.key", r"[/\\]\.claude[/\\]projects", r"live\.(?:token|sock)\b",  # the key and the door of `whatsclaw attach`
     r"\.whatsclaw/" + _FILES, r"\.whatsclaw/?(?=$|[\s;&|\"'`)])",
 )]
 SHELL_META = re.compile(r"[;&|<>`$\n\\(){}]")
@@ -271,11 +271,12 @@ def claude_deny_rules(home, extra=()):
              "Bash(*.claude/projects*)", "Bash(*guard.key*)", "Bash(*-m whatsclaw*)"]
     for target in ("config.toml*", "keys*", "agents/*/settings.json*", "agents/*/sessions.json*",
                    "agents/*/state.json*", "agents/*/audit.log*", "settings.json*", "sessions.json*", "state.json*",
-                   "audit.log*"):
+                   "audit.log*", "agents/*/live.token*", "agents/*/live.sock*"):
         rules.append(f"Bash(*{name}/{target})")
+    rules += ["Bash(*live.token*)", "Bash(*live.sock*)"]  # the key and the door of `whatsclaw attach`, wherever they are named
     changed = ["config.toml*", "guard.key", "keys/**", "*.json", "*.log", "*.lock", "agents/*/*.json", "agents/*/*.log",
-               "agents/*/*.lock"]
-    secret = ["guard.key", "keys/**", "settings.json", "agents/*/settings.json"]
+               "agents/*/*.lock", "agents/*/live.*"]
+    secret = ["guard.key", "keys/**", "settings.json", "agents/*/settings.json", "agents/*/live.token"]
     rules += [f"{tool}({h}/{target})" for tool in ("Edit", "Write") for target in changed]
     rules += [f"Read({h}/{target})" for target in secret]
     sessions = path(claude_sessions.projects_root())  # everything ever typed to Claude Code lives here

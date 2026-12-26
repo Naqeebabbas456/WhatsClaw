@@ -252,6 +252,7 @@ class FakeClient:
 
 class FakeState:
     offset = None
+    owner = None
 
     def __init__(self):
         self.ids = []
@@ -261,6 +262,9 @@ class FakeState:
 
     def mark(self, i):
         self.ids.append(i)
+
+    def set_owner(self, o):
+        self.owner = o
 
     def set_offset(self, o):
         self.offset = o

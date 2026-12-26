@@ -41,8 +41,9 @@ KEYRING_SERVICE = "whatsclaw"
 AGENT_KEYS = ("name", "account", "backend", "token_env", "token_file", "token_keyring",
               "model", "system_prompt", "tools", "stt", "allow_stream", "approval_timeout", "allow", "deny",
               "allow_auto", "allow_dangerous", "allow_send_files", "allow_resume", "send_roots", "turn_timeout", "danger_minutes", "models", "keep_files_days",
-              "show_tool_calls", "claude_tokens")
-INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days", "send_roots", "show_tool_calls")
+              "show_tool_calls", "claude_tokens", "live_socket")
+INHERITED = ("backend", "model", "system_prompt", "tools", "stt", "keep_files_days", "send_roots", "show_tool_calls",
+             "live_socket")
 
 DEFAULTS = {"stt": True, "stt_model": "base", "stt_language": None, "max_age_seconds": 900,
             "max_parallel": 3, "backend": "claude-cli", "tools": "read", "keep_files_days": 30}
@@ -73,6 +74,7 @@ class AgentConfig:
     danger_minutes: int = 30     # a dangerous session falls back to approval mode after this long
     keep_files_days: int = 30    # files you send (and files made for you) are deleted after this many days; 0 keeps them
     show_tool_calls: bool = False  # true: also send a line for each action a stream task takes (it is always in audit.log)
+    live_socket: bool = True     # false: no terminal can attach to this agent (whatsclaw attach)
     send_roots: object = None  # folders !send may read from without `whatsclaw allow-send`; None: the default three; []: none
     models: list = field(default_factory=list)  # model names a chat may pick with +model (empty: the Claude aliases)
     claude_tokens: list = field(default_factory=list)  # "env:NAME" / "file:PATH" Claude tokens, tried in order (claude-cli only)
@@ -176,7 +178,8 @@ def _make_agent(raw, defaults, index):
     if len(sources) != 1:
         raise ConfigError(f"agent {name}: give exactly one key source: token_env, token_file or token_keyring = true "
                           "(keys are never stored in config.toml itself)")
-    for key in ("allow_stream", "allow_auto", "allow_dangerous", "allow_send_files", "allow_resume", "show_tool_calls"):
+    for key in ("allow_stream", "allow_auto", "allow_dangerous", "allow_send_files", "allow_resume", "show_tool_calls",
+                "live_socket"):
         if merged.get(key) is not None and not isinstance(merged[key], bool):
             raise ConfigError(f"agent {name}: {key} must be true or false")
     limits = {}
@@ -220,7 +223,7 @@ def _make_agent(raw, defaults, index):
         stt=bool(merged.get("stt", True)), allow_stream=merged.get("allow_stream"), allow_auto=merged.get("allow_auto"),
         allow_dangerous=merged.get("allow_dangerous"),
         allow_send_files=merged.get("allow_send_files"), allow_resume=merged.get("allow_resume"),
-        show_tool_calls=bool(merged.get("show_tool_calls")),
+        show_tool_calls=bool(merged.get("show_tool_calls")), live_socket=merged.get("live_socket") is not False,
         send_roots=list(roots) if roots is not None else None, turn_timeout=limits["turn_timeout"],
         danger_minutes=limits["danger_minutes"], keep_files_days=limits["keep_files_days"], models=list(listed),
         approval_timeout=timeout, allow=rules["allow"], deny=rules["deny"], options=options, claude_tokens=list(tokens))
