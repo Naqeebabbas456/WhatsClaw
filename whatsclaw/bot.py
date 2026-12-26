@@ -112,8 +112,19 @@ class Bot:
         self.max_age, self.now, self.typing_every = max_age, now, typing_every
 
     def _session(self):
-        """The session a message belongs to, for the feed. Best effort: the one used last."""
+        """The session used last, for the feed."""
         return getattr(getattr(self.router, "store", None), "last", "") or ""
+
+    def _session_of(self, text):
+        """The session a message is for: its @name when it has one, otherwise the one used last. Read before the
+        message is handled, so the feed tags it right even when it names another session."""
+        t = (text or "").strip()
+        if t and not t.startswith("!"):
+            try:
+                return self.router._target(t)[0] or self._session()
+            except Exception:  # noqa: BLE001  (the feed is best effort)
+                pass
+        return self._session()
 
     def tidy(self):
         """Run the periodic clean-up (old files) at most every few hours; never lets it break the loop."""
@@ -236,7 +247,8 @@ class Bot:
                         return
                 self.owner = sender
                 self.state.set_owner(sender)
-                self.hub.publish("message", "phone", text, self._session())
+                session = self._session_of(text)
+                self.hub.publish("message", "phone", text, session)
                 if self.terminal_command(sender, text):
                     return
                 if self.special(m, sender, text):
@@ -253,19 +265,21 @@ class Bot:
             self.log(f"handler error: {e!r}")
             self.client.send_text(sender, f"Sorry, I hit an error ({type(e).__name__}). Please send that again.")
             return
-        self.deliver(sender, reply, heard)
+        self.deliver(sender, reply, heard, session=session)
 
-    def deliver(self, sender, reply, heard=None, to_phone=True):
+    def deliver(self, sender, reply, heard=None, to_phone=True, session=None):
         """Send a reply to the phone (unless to_phone is False) and put it in the feed for attached terminals."""
+        if session is None:
+            session = self._session()
         reply.text = to_whatsapp(reply.text)
         if heard:
             reply.text = f'\U0001F399 You said: "{heard}"\n\n{reply.text}'
         if reply.text:
-            self.hub.publish("reply", "agent", reply.text, self._session())
+            self.hub.publish("reply", "agent", reply.text, session)
         if not to_phone or not sender:
             if reply.files:
                 names = ", ".join(f.name for f in reply.files)
-                self.hub.publish("notice", "system", f"Files made but not sent to the phone: {names}", self._session())
+                self.hub.publish("notice", "system", f"Files made but not sent to the phone: {names}", session)
             return
         if reply.text:
             self.client.send_text(sender, reply.text)
@@ -295,10 +309,11 @@ class Bot:
         if self.gate is None:
             return False
         low = text.strip().lower()
+        waiting = self.gate.broker.pending
         answer = self.gate.broker.intercept(text)
         if answer is not None:
             if answer:
-                self.hub.publish("notice", "phone", answer, self._session())
+                self.hub.publish("notice", "phone", answer, waiting.session if waiting else self._session())
                 self.client.send_text(sender, answer)
             return True
         if low == "!stop":
@@ -343,7 +358,7 @@ class Bot:
         Approval questions always go to the phone too (when it is known), so a question is never left unseen."""
         progress = Progress((lambda t: self.client.send_text(sender, t)) if self.show_tools and to_phone and sender
                             else (lambda t: None), self.progress_every)
-        session = self._session()
+        session = self._session_of(text)
 
         def notify(t):
             self.hub.publish("approval" if t.startswith("\U0001F510") else "notice", "agent", t, session)
@@ -371,17 +386,17 @@ class Bot:
             if io.visible:
                 progress.flush()
             if handle.cancelled:
-                self._tell(sender, f"Task stopped ({handle.reason})." if handle.reason else "Task stopped.", to_phone)
+                self._tell(sender, f"Task stopped ({handle.reason})." if handle.reason else "Task stopped.", to_phone, session)
             else:
                 self.log(f"stream turn error: {e!r}")
                 self._tell(sender, f"Sorry, the task hit an error ({type(e).__name__}: {str(e)[:200]}). "
-                                   "Send your message again or !stop.", to_phone)
+                                   "Send your message again or !stop.", to_phone, session)
             return
         finally:
             with self._active_lock:
                 self.active = None
         try:
-            self.deliver(sender, reply, to_phone=to_phone)
+            self.deliver(sender, reply, to_phone=to_phone, session=session)
         except Exception as e:  # noqa: BLE001
             self.log(f"could not deliver stream reply: {e!r}")
 
@@ -397,9 +412,9 @@ class Bot:
         finally:
             self._chat_busy.release()
 
-    def _tell(self, sender, text, to_phone=True):
+    def _tell(self, sender, text, to_phone=True, session=None):
         """A short system message: always to attached terminals, and to the phone unless told not to."""
-        self.hub.publish("notice", "system", text, self._session())
+        self.hub.publish("notice", "system", text, self._session() if session is None else session)
         if to_phone and sender:
             try:
                 self.client.send_text(sender, text)
@@ -437,13 +452,17 @@ class Bot:
         self.gate.broker.cancel()
         self._tell(self.owner, "Stopping the running task (from the terminal).")
 
-    def terminal_say(self, text, quiet=False):
+    def terminal_say(self, text, quiet=False, session=None):
         """A message typed in an attached terminal. Returns at once; anything slow runs in a thread.
-        It goes into the same session as the phone's messages. Replies reach the terminal and, unless quiet, the phone."""
+        With `session` (the terminal is attached to one), it goes to that session; without, to the one used last,
+        like a phone message with no @name. Replies reach the terminal and, unless quiet, the phone."""
         text = (text or "").strip()
         if not text:
             return
-        session = self._session()
+        routed = text
+        if session and not text.startswith(("@", "!")):
+            routed = f"@{session} {text}"  # a typed @other or !command keeps its own meaning
+        session = self._session_of(routed)
         self.hub.publish("message", "terminal", text, session)
         if self.gate is not None:
             answer = self.gate.broker.intercept(text)  # yes / no / always for an open approval, from either side
@@ -461,12 +480,13 @@ class Bot:
                 return
         if not quiet and self.owner:
             try:
-                self.client.send_text(self.owner, f"\U0001F4BB {text}")  # so the phone chat reads sensibly
+                echo = f"\U0001F4BB [@{session}] {text}" if routed != text else f"\U0001F4BB {text}"
+                self.client.send_text(self.owner, echo)  # so the phone chat reads sensibly
             except Exception as e:  # noqa: BLE001
                 self.log(f"could not mirror a terminal message: {e!r}")
-        threading.Thread(target=self._terminal_turn, args=(text, quiet), name="terminal-turn", daemon=True).start()
+        threading.Thread(target=self._terminal_turn, args=(routed, quiet, session), name="terminal-turn", daemon=True).start()
 
-    def _terminal_turn(self, text, quiet):
+    def _terminal_turn(self, text, quiet, session=None):
         to_phone, sender = not quiet, self.owner
         try:
             if self.gate is not None and self.router.wants_stream(text):
@@ -482,7 +502,7 @@ class Bot:
             if reply is None:
                 self._tell(sender, BUSY_PHONE, to_phone=False)
                 return
-            self.deliver(sender, reply, to_phone=to_phone)
+            self.deliver(sender, reply, to_phone=to_phone, session=session)
         except Exception as e:  # noqa: BLE001
             self.log(f"terminal turn error: {e!r}")
             self._tell(sender, f"Sorry, that hit an error ({type(e).__name__}).", to_phone=False)

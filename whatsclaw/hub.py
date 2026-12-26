@@ -33,11 +33,18 @@ class Event:
                 "session": self.session, "text": self.text}
 
 
+def follows(event_session, wanted):
+    """True when an event belongs to what a listener follows: everything (no `wanted`), or that one session. Events
+    that belong to no session (WhatsClaw stopping, for example) reach everyone."""
+    return not wanted or not event_session or event_session == wanted
+
+
 class Subscription:
     """One listener's queue of events. Read with get(); close() when done."""
 
-    def __init__(self, hub, replay):
+    def __init__(self, hub, replay, session=None):
         self._hub = hub
+        self.session = session
         self._q = queue.Queue(QUEUE_SIZE)
         self._closed = threading.Event()
         self.dropped = False  # True when the hub closed it because it fell too far behind
@@ -56,6 +63,8 @@ class Subscription:
             return None
 
     def _offer(self, event):
+        if not follows(event.session, self.session):
+            return True  # not this listener's session: skip it without counting it as a failure
         try:
             self._q.put_nowait(event)
             return True
@@ -91,11 +100,13 @@ class Hub:
                     self._subs.remove(sub)
         return event
 
-    def subscribe(self, replay=20):
-        """A new subscription that first receives the last `replay` events, then everything new."""
+    def subscribe(self, replay=20, session=None):
+        """A new subscription that first receives the last `replay` events, then everything new. With `session`,
+        only that session's events (and the ones that belong to no session)."""
         with self._lock:
-            past = list(self._recent)[-replay:] if replay else []
-            sub = Subscription(self, past)
+            mine = [e for e in self._recent if follows(e.session, session)]
+            past = mine[-replay:] if replay else []
+            sub = Subscription(self, past, session)
             self._subs.append(sub)
         return sub
 

@@ -22,7 +22,7 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
 - `hub.py` is the feed of everything said and done (the bot publishes to it); `livesocket.py` is the Unix socket a terminal joins
-  (token + owner-only files); `attach.py` is `whatsclaw attach` / `detach`. The bot side (`terminal_say`, shared approvals, one
+  (token + owner-only files); `attach.py` is `whatsclaw attach [SESSION]` / `detach` (a session terminal gets only that session's events; typed text is sent as `@session text`). The bot side (`terminal_say`, shared approvals, one
   chat turn at a time) is in `bot.py`. Agents must never be able to read `live.token`; keep that guard and its tests.
 - `session_delete.py` deletes one session (plan first, then execute; `!delete`, `whatsclaw sessions delete`); `sessions.py` also keeps WhatsApp media ids per session for it.
 - `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)

@@ -30,8 +30,10 @@ class Tty:
 
 
 class Args:
-    def __init__(self, name=None, quiet=False, replay=20):
-        self.name, self.quiet, self.replay = name, quiet, replay
+    """`name` is what cmd_detach reads (an agent); `session` and `agent` are what cmd_attach reads."""
+
+    def __init__(self, name=None, quiet=False, replay=20, session=None, agent=None):
+        self.name, self.quiet, self.replay, self.session, self.agent = name, quiet, replay, session, agent
 
 
 def event(kind, source, text, t=0):
@@ -111,7 +113,7 @@ class GuardAndChoiceTests(unittest.TestCase):
         self.assertIn("inside a running WhatsClaw", self.out[0])
 
     def test_an_unknown_agent_name_lists_the_real_ones(self):
-        self.assertEqual(self.attach(Args(name="nobody")), 1)
+        self.assertEqual(self.attach(Args(agent="nobody")), 1)
         self.assertIn("work", self.out[0])
 
     def test_two_agents_need_a_name(self):

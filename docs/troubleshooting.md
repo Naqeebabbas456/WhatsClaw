@@ -105,6 +105,8 @@ A MacBook sleeps when the lid closes, and WhatsClaw stops with it. Keep the lid 
 `attach` joins an agent that is already running, so start `whatsclaw run` first (in another terminal window). Then:
 - **"isn't running for this agent":** the agent is stopped, is still starting, or is disabled. `whatsclaw doctor` says
   whether live terminals are on, and how many are attached now.
+- **"has no session called @name":** `attach` takes a session, the `@name` you made in WhatsApp, not an agent. The message
+  lists the agent's sessions (`!sessions` in the chat shows them too). To pick an agent, use `--agent NAME`.
 - **"turned off":** `live_socket = false` is set for that agent. Remove it, then restart `whatsclaw run`.
 - **"too long for a Unix socket":** set `WHATSCLAW_HOME` to a shorter folder path.
 - **Windows:** not supported yet, because Python's standard library has no Unix sockets there. The rest of WhatsClaw works.

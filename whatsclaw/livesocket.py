@@ -12,10 +12,12 @@ macOS and Linux for now (`available()` says why when it can't be used).
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
 import threading
 
+SESSION_RE = re.compile(r"^[a-z0-9_-]{1,30}$")   # the same shape as a session name in the chat
 MAX_LINE = 64 * 1024        # a longer line is refused
 MAX_CLIENTS = 8
 HELLO_SECONDS = 5           # a connection must introduce itself within this long
@@ -198,6 +200,10 @@ class LiveServer:
                 return
             conn.settimeout(None)
             quiet, replay = bool(hello.get("quiet")), min(max(int(hello.get("replay", 20) or 0), 0), 200)
+            session = str(hello.get("session") or "").strip().lower()
+            if session and not SESSION_RE.match(session):
+                client.say({"error": "that isn't a session name (letters, digits, - and _ only)"})
+                return
             if hello.get("detach_all"):  # `whatsclaw detach`: drop every other terminal, and leave
                 n = self.detach_all("detached from another terminal")
                 client.say({"ok": True, "detached": n})
@@ -210,12 +216,12 @@ class LiveServer:
                     client.say({"error": "too many terminals are attached"})
                     return
                 self._clients.add(client)
-            client.say({"ok": True, "agent": self.agent, "listeners": self.clients})
-            self.audit("terminal attached")
-            sub = self.hub.subscribe(replay)
+            client.say({"ok": True, "agent": self.agent, "session": session, "listeners": self.clients})
+            self.audit("terminal attached" + (f" to @{session}" if session else ""))
+            sub = self.hub.subscribe(replay, session or None)
             client.sub = sub
             threading.Thread(target=self._pump, args=(client, sub), name="live-pump", daemon=True).start()
-            self._listen(client, reader, quiet)
+            self._listen(client, reader, quiet, session)
         except OSError:
             pass
         finally:
@@ -226,7 +232,7 @@ class LiveServer:
             if was_attached:
                 self.audit("terminal detached")
 
-    def _listen(self, client, reader, quiet):
+    def _listen(self, client, reader, quiet, session=""):
         while not client.closed and not self._stop.is_set():
             try:
                 line = reader.line()
@@ -246,7 +252,10 @@ class LiveServer:
             if msg.get("stop"):
                 self.on_stop()
             elif isinstance(msg.get("say"), str) and msg["say"].strip():
-                self.on_say(msg["say"], quiet)
+                if session:  # attached to one session: what is typed belongs to it
+                    self.on_say(msg["say"], quiet, session)
+                else:
+                    self.on_say(msg["say"], quiet)
 
     def _pump(self, client, sub):
         """Copy feed events to one terminal until it leaves, falls too far behind, or WhatsClaw stops."""

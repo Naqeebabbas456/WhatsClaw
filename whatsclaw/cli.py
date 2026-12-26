@@ -62,7 +62,7 @@ def epilog(home):
         "  ask for changes and the edited file comes back to you in WhatsApp.",
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
         "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume",
-        "From the keyboard (with whatsclaw run going; macOS and Linux):\n  whatsclaw attach      watch the chat live and type into the same session (Ctrl+D leaves)\n  whatsclaw detach      disconnect every attached terminal",
+        "From the keyboard (with whatsclaw run going; macOS and Linux):\n  whatsclaw attach NAME watch the session @NAME live and type into it (Ctrl+D leaves)\n  whatsclaw detach      disconnect every attached terminal",
         chat_section(),
         _config_hint(home),
     ])
@@ -228,16 +228,19 @@ def build_parser(home=None):
     tok.set_defaults(func=lambda args, home: manage.cmd_claude_token(args, home))
 
     att = sub.add_parser("attach", formatter_class=raw,
-                         help="watch an agent's chat live in this terminal, and type into the same session",
-                         description="Join the session that is running inside 'whatsclaw run' (start that first). You see what\n"
-                                     "the phone says, what the agent answers, every tool it runs and every approval it asks for.\n"
-                                     "What you type goes into the same session. Answer approvals with yes, no or always, here or on\n"
-                                     "the phone. Ctrl+C stops the running task. Ctrl+D (or /detach) leaves; the session, any task\n"
-                                     "and the phone chat carry on. Needs macOS or Linux and a real terminal.",
-                         epilog="Examples:\n  whatsclaw attach\n  whatsclaw attach work --quiet\n\n"
+                         help="watch a chat session live in this terminal, and type into it",
+                         description="Join a session of the agent that is running inside 'whatsclaw run' (start that first).\n"
+                                     "Name the session you made in WhatsApp (its @name) to follow just that one. You see what the\n"
+                                     "phone says, what the agent answers, every tool it runs and every approval it asks for. What you\n"
+                                     "type goes into that session. Answer approvals with yes, no or always, here or on the phone.\n"
+                                     "Ctrl+C stops the running task. Ctrl+D (or /detach) leaves; the session, any task and the\n"
+                                     "phone chat carry on. With no name you follow the whole agent. Needs macOS or Linux and a\n"
+                                     "real terminal.",
+                         epilog="Examples:\n  whatsclaw attach terminal\n  whatsclaw attach terminal --quiet\n  whatsclaw attach work --agent sales\n\n"
                                 "--quiet keeps what you type, and the replies to it, off the phone. Approval questions still go\n"
                                 "to both, so one is never left unseen.")
-    att.add_argument("name", nargs="?", help="the agent (needed only if you have more than one)")
+    att.add_argument("session", nargs="?", metavar="SESSION", help="the session to follow, as in @terminal (no name: the whole agent)")
+    att.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one and the session name is not enough)")
     att.add_argument("--quiet", action="store_true", help="keep your messages and their replies off the phone")
     att.add_argument("--replay", type=int, default=20, metavar="N", help="how many recent events to show first (default 20)")
     att.set_defaults(func=lambda args, home: attach.cmd_attach(args, home))

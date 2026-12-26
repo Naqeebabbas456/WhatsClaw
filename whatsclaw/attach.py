@@ -1,8 +1,9 @@
-"""`whatsclaw attach` and `whatsclaw detach`: watch an agent's chat from a terminal, and join in.
+"""`whatsclaw attach [SESSION]` and `whatsclaw detach`: watch a chat session from a terminal, and join in.
 
-Attach opens a window onto the session that is running inside `whatsclaw run`. It shows what the phone says and does
-(and what the agent answers, runs and asks), and what you type here goes into the same session. Leaving it (Ctrl+D or
-/detach) only closes the window: the session, any running task and the phone chat carry on untouched.
+Attach opens a window onto what is running inside `whatsclaw run`. Name a session (the @name you made in WhatsApp) and
+you see only that session, and what you type goes into it. Name none and you see the whole agent, and what you type goes
+to the session used last. Either way it shows what the phone says and does (and what the agent answers, runs and asks).
+Leaving it (Ctrl+D or /detach) only closes the window: the session, any running task and the phone chat carry on.
 """
 import os
 import sys
@@ -13,6 +14,7 @@ from . import config as C
 from . import guard
 from . import livesocket as L
 from .manage import _pick_agent
+from .sessions import SessionStore
 
 HELP = ("Type a message and press Enter to send it to the session. Approvals: type yes, no or always.\n"
         "  /stop     stop the running task (Ctrl+C does the same)\n"
@@ -45,23 +47,68 @@ def format_event(event, stamp=True):
     return "\n".join([first] + ["   " + ln for ln in lines[1:]])
 
 
+def _sessions_of(home, agent):
+    try:
+        return SessionStore(os.path.join(C.agent_dir(home, agent.name), "sessions.json")).names()
+    except Exception:  # noqa: BLE001  (an unreadable store just means no names to offer)
+        return []
+
+
+def _resolve(cfg, home, session, agent_name, out):
+    """(agent, session name) for `attach`, or None after saying what was wrong. A session name is looked for in the
+    agent you name, or in every agent when you named none; an agent name given by mistake is explained."""
+    session = (session or "").strip().lstrip("@").lower()
+    if agent_name:
+        agent = _pick_agent(cfg, agent_name, out, "attach")
+        found = [agent] if agent else []
+        if not agent:
+            return None
+    else:
+        found = [a for a in cfg.agents if session and session in _sessions_of(home, a)] if session else []
+        if len(found) > 1:
+            out(f"More than one agent has a session called @{session} ({', '.join(a.name for a in found)}). "
+                f"Say which: whatsclaw attach {session} --agent NAME")
+            return None
+        agent = found[0] if found else None
+        if agent is None and not session:
+            agent = _pick_agent(cfg, None, out, "attach")
+            if agent is None:
+                return None
+        if agent is None and len(cfg.agents) == 1:
+            agent = cfg.agents[0]
+    if not session:
+        return agent, ""
+    if agent is None:
+        out(f"No agent has a session called @{session}. Send it a message from WhatsApp first, or check the name with !sessions.")
+        return None
+    names = _sessions_of(home, agent)
+    if session not in names:
+        extra = f"\n({session!r} is an agent name. Use --agent {session} to pick an agent.)" if session in [a.name for a in cfg.agents] else ""
+        out(f"Agent {agent.name!r} has no session called @{session}. " +
+            (f"Its sessions: {', '.join('@' + n for n in names)}." if names else "It has no sessions yet: send it a message from WhatsApp first.") + extra)
+        return None
+    return agent, session
+
+
 def cmd_attach(args, home, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
                client_factory=L.LiveClient, read_line=input, write=None):
-    """Join a running agent's live chat. Needs a person at a real terminal (an agent is refused)."""
+    """Join a running agent's live chat, on one session or on the whole agent. Needs a person at a real terminal."""
     try:
         guard.require_human(env, stdin, stdout, ancestors)
     except guard.GuardError as e:
         out(str(e))
         return 2
     cfg = C.load_config(home, env)
-    agent = _pick_agent(cfg, args.name, out, "attach")
-    if agent is None:
+    picked = _resolve(cfg, home, getattr(args, "session", None), getattr(args, "agent", None), out)
+    if picked is None:
         return 1
+    agent, session = picked
     if not agent.live_socket:
         out(f"Live terminals are turned off for agent {agent.name!r} (live_socket = false in config.toml).")
         return 1
     try:
-        client = client_factory(C.agent_dir(home, agent.name), quiet=bool(args.quiet), replay=max(0, int(args.replay)))
+        client = client_factory(C.agent_dir(home, agent.name), quiet=bool(args.quiet), replay=max(0, int(args.replay)),
+                                session=session)
     except L.LiveError as e:
         out(str(e))
         return 1
@@ -90,7 +137,8 @@ def cmd_attach(args, home, out=print, env=os.environ, stdin=None, stdout=None, a
                 done.set()
                 return
 
-    out(f"Attached to agent {agent.name!r}" + (" (quiet: your messages and the replies stay off the phone)" if args.quiet else "") +
+    where = f"session @{session} of agent {agent.name!r}" if session else f"agent {agent.name!r} (the session used last)"
+    out(f"Attached to {where}" + (" (quiet: your messages and the replies stay off the phone)" if args.quiet else "") +
         ".\n" + HELP + "\n")
     listener = threading.Thread(target=listen, name="attach-listen", daemon=True)
     listener.start()

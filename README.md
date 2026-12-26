@@ -107,8 +107,8 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 
 Every reply starts with a small tag such as `[@work · auto]`, then a blank line, then the answer.
 
-**Prefer your keyboard?** With `whatsclaw run` going, open another terminal and run `whatsclaw attach`. You see the
-chat live, every tool the agent runs and every approval question, and what you type goes into the same session.
+**Prefer your keyboard?** With `whatsclaw run` going, open another terminal and run `whatsclaw attach terminal` (for the
+session `@terminal`). You see that chat live, every tool the agent runs and every approval question, and what you type goes into it.
 Answer `yes` or `no` in either place. Ctrl+C stops the task; Ctrl+D leaves, and the session carries on
 (macOS and Linux). More in [Security](docs/security.md#live-terminal-whatsclaw-attach).
 The full list is in [Commands](docs/commands.md), and `whatsclaw --help` shows every terminal command.

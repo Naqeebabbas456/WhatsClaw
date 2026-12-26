@@ -97,8 +97,9 @@ everything first and waits for your `yes` (in a terminal you type the session's 
 
 # Live terminal: whatsclaw attach
 
-`whatsclaw attach` opens a window on a running agent so you can watch its chat from the computer and type into the same
-session. The session stays inside `whatsclaw run`; the terminal is only a view and a keyboard. Leaving it (Ctrl+D or
+`whatsclaw attach terminal` opens a window on one session of a running agent (here `@terminal`, the name you made in
+WhatsApp) so you can watch it from the computer and type into it. Leave the name out to follow the whole agent. Typed
+text goes to that session, and the window shows only that session's messages, replies, tools and approvals. The session stays inside `whatsclaw run`; the terminal is only a view and a keyboard. Leaving it (Ctrl+D or
 `/detach`) closes the window and nothing else.
 
 - **Who can connect.** Only you, on this computer. The agent listens on a Unix socket (`live.sock`) in its own folder,
