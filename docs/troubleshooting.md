@@ -103,6 +103,7 @@ A MacBook sleeps when the lid closes, and WhatsClaw stops with it. Keep the lid 
 ## `whatsclaw attach` says WhatsClaw isn't running, or can't attach
 
 `attach` joins an agent that is already running, so start `whatsclaw run` first (in another terminal window). Then:
+- **"No agents configured" when you attach:** you set up the single agent with `WHATSAPP_AGENT_TOKEN`, and this window doesn't have it. Attaching doesn't need the key, so update to this version: it finds the running agent by itself. Starting the bridge still needs the key.
 - **"isn't running for this agent":** the agent is stopped, is still starting, or is disabled. `whatsclaw doctor` says
   whether live terminals are on, and how many are attached now.
 - **"has no session called @name":** `attach` takes a session, the `@name` you made in WhatsApp, not an agent. The message

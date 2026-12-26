@@ -11,6 +11,7 @@ from tests.test_bot import FakeClient
 from tests.test_live_end_to_end import IdleClient, events_until
 from tests.test_stream_bot import FakeBackend, wait_for
 from whatsclaw import attach as A
+from whatsclaw import config as C
 from whatsclaw import livesocket as L
 from whatsclaw.approvals import Audit, Broker, Gatekeeper, Policy
 from whatsclaw.bot import Bot
@@ -223,6 +224,52 @@ class SayToRouter:
         name = self._target(text)[0]
         self.store.last = name
         return Reply(f"[@{name}] ok")
+
+
+class OneAgentSetupTests(unittest.TestCase):
+    """The old setup has no config.toml; its key is a variable only the `run` window has."""
+
+    def setUp(self):
+        self.home = Home()
+        os.remove(os.path.join(self.home.path, "config.toml"))  # the old setup has none
+        self.out, self.calls = [], []
+        data = self.home.path  # the agent called default keeps its data right in the home folder
+        SessionStore(os.path.join(data, "sessions.json")).put("terminal", "claude-cli", "id-1")
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def run_with_socket(self, present):
+        sock = os.path.join(self.home.path, "live.sock")
+        if present:
+            open(sock, "w").close()
+
+        def factory(data_dir, **hello):
+            self.calls.append((data_dir, hello))
+            raise L.LiveError("stop here")
+
+        return A.cmd_attach(Args(session="terminal"), self.home.path, out=self.out.append, env={},
+                            stdin=Tty(), stdout=Tty(), ancestors=lambda: [], client_factory=factory)
+
+    def test_a_window_without_the_key_still_finds_the_running_agent(self):
+        self.run_with_socket(True)
+        self.assertEqual(self.calls[0][0], self.home.path)
+        self.assertEqual(self.calls[0][1]["session"], "terminal")
+
+    def test_no_running_agent_keeps_the_old_message(self):
+        with self.assertRaises(C.ConfigError):
+            self.run_with_socket(False)
+
+    def test_detach_works_there_too(self):
+        open(os.path.join(self.home.path, "live.sock"), "w").close()
+        got = []
+
+        def factory(data_dir, **hello):
+            got.append(data_dir)
+            raise L.LiveError("nothing")
+
+        A.cmd_detach(Args(name=None), self.home.path, out=self.out.append, env={}, client_factory=factory)
+        self.assertEqual(got, [self.home.path])
 
 
 class BotTests(unittest.TestCase):

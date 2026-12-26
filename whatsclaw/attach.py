@@ -90,6 +90,23 @@ def _resolve(cfg, home, session, agent_name, out):
     return agent, session
 
 
+def _load(home, env):
+    """The config, even in a window that lacks the one-agent variable.
+
+    With the old one-agent setup the agent's key lives in WHATSAPP_AGENT_TOKEN, which only the
+    window running ``whatsclaw run`` has. Attaching never talks to WhatsApp, so it doesn't need
+    the key: if that agent is running (its socket is there), a stand-in is enough to name it.
+    """
+    try:
+        return C.load_config(home, env)
+    except C.ConfigError:
+        if env.get("WHATSAPP_AGENT_TOKEN") or os.path.exists(C.config_path(home)):
+            raise
+        if not os.path.exists(os.path.join(C.agent_dir(home, C.LEGACY_NAME), "live.sock")):
+            raise
+        return C.load_config(home, dict(env, WHATSAPP_AGENT_TOKEN="not-needed-to-attach"))
+
+
 def cmd_attach(args, home, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
                client_factory=L.LiveClient, read_line=input, write=None):
     """Join a running agent's live chat, on one session or on the whole agent. Needs a person at a real terminal."""
@@ -98,7 +115,7 @@ def cmd_attach(args, home, out=print, env=os.environ, stdin=None, stdout=None, a
     except guard.GuardError as e:
         out(str(e))
         return 2
-    cfg = C.load_config(home, env)
+    cfg = _load(home, env)
     picked = _resolve(cfg, home, getattr(args, "session", None), getattr(args, "agent", None), out)
     if picked is None:
         return 1
@@ -186,7 +203,7 @@ def cmd_attach(args, home, out=print, env=os.environ, stdin=None, stdout=None, a
 
 def cmd_detach(args, home, out=print, env=os.environ, client_factory=L.LiveClient):
     """Disconnect every terminal attached to an agent. Safe from anywhere: it only closes views."""
-    cfg = C.load_config(home, env)
+    cfg = _load(home, env)
     agent = _pick_agent(cfg, args.name, out, "detach")
     if agent is None:
         return 1
