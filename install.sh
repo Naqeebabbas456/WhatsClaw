@@ -214,7 +214,9 @@ main() {
     case "$(uname -s)" in
         MINGW* | MSYS* | CYGWIN*) forward_to_windows "$here" ${passthrough[@]+"${passthrough[@]}"}; return $? ;;
     esac
-    [ -f pyproject.toml ] && [ -d whatsclaw ] || die "Run this from the WhatsClaw folder (the one with pyproject.toml)."
+    if [ ! -f pyproject.toml ] || [ ! -d whatsclaw ]; then
+        die "Run this from the WhatsClaw folder (the one with pyproject.toml)."
+    fi
     say "WhatsClaw installer ($(uname -s))"
     check_folder "$here"
 

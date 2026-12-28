@@ -83,7 +83,8 @@ class PowerShellTests(unittest.TestCase):
         return self.ps(shell, "-Command", f". '{SCRIPT}'; {snippet}", env=env)
 
     def fake_project(self):
-        folder = os.path.join(self.dir, "WhatsClaw")
+        # a new folder every time: a test runs it once per PowerShell (Windows has two), and they must not share one
+        folder = os.path.join(tempfile.mkdtemp(dir=self.dir), "WhatsClaw")
         os.makedirs(os.path.join(folder, "whatsclaw"))
         open(os.path.join(folder, "pyproject.toml"), "w").close()
         shutil.copy(SCRIPT, os.path.join(folder, "install.ps1"))
