@@ -403,6 +403,13 @@ class Wizard:
             manage.cmd_claude_token(ns, self.home, out=self.say, ask=self.ask, secret_fn=self.secret, env=self.env,
                                     stdin=self.stdin, stdout=self.stdout)
 
+    def exe_path(self):
+        """The whatsclaw program of this environment, by full path. It works in the window setup was started from, where
+        the short command may not be on PATH yet (PATH changes only reach windows opened afterwards)."""
+        win = self.platform == "windows"
+        path = os.path.join(sys.prefix, "Scripts" if win else "bin", "whatsclaw.exe" if win else "whatsclaw")
+        return path if os.path.exists(path) else None
+
     def finish(self):
         self.title("Checking everything")
         code = manage.cmd_doctor(argparse.Namespace(names=[], online=True), self.home, out=self.say, env=self.env,
@@ -414,8 +421,14 @@ class Wizard:
             self.say("Still to fix: " + ", ".join(self.problems) + ". Fix those, then run: whatsclaw setup")
         else:
             self.say("WhatsClaw is ready.")
-        self.say("Start it:        whatsclaw run   (leave that window open)\n"
-                 "Check any time:  whatsclaw doctor --online\n"
+        exe = self.exe_path()
+        if exe:
+            shown = f'& "{exe}"' if self.platform == "windows" else f'"{exe}"'
+            self.say(f"Start it now:    {shown} run   (leave that window open)\n"
+                     "In a new window the short command works too: whatsclaw run")
+        else:
+            self.say("Start it:        whatsclaw run   (leave that window open)")
+        self.say("Check any time:  whatsclaw doctor --online\n"
                  "See this again:  whatsclaw setup --check")
         if self._log:
             self.say(f"A record of this run (no keys) is in {self._log}", show=True)

@@ -375,6 +375,35 @@ class AgentTests(Base):
         self.assertEqual(code, 1)
 
 
+class FinishMessageTests(Base):
+    def test_the_last_message_gives_a_command_that_works_in_this_window(self):
+        with mock.patch.object(S.Wizard, "exe_path", return_value="/home/me/WhatsClaw/.venv/bin/whatsclaw"):
+            c = FakeComputer({"claude": "/x/c", "brew": "/x/b", "whatsclaw": "/x/w"}, extras=deps.TOOLS)
+            self.wizard(["n", "n"], computer=c, a=args(minimal=True)).run()
+        self.assertIn('Start it now:    "/home/me/WhatsClaw/.venv/bin/whatsclaw" run', self.text())
+        self.assertIn("In a new window the short command works too: whatsclaw run", self.text())
+
+    def test_on_windows_the_path_is_quoted_for_powershell(self):
+        with mock.patch.object(S.Wizard, "exe_path", return_value=r"C:\Users\me\Wh C\.venv\Scripts\whatsclaw.exe"):
+            c = FakeComputer({"claude": "/x/c", "winget": "C:/w", "whatsclaw": "C:/x"}, extras=deps.TOOLS)
+            self.wizard(["n", "n"], computer=c, platform="windows", a=args(minimal=True)).run()
+        self.assertIn('& "C:\\Users\\me\\Wh C\\.venv\\Scripts\\whatsclaw.exe" run', self.text())
+
+    def test_without_a_known_program_it_falls_back_to_the_short_command(self):
+        with mock.patch.object(S.Wizard, "exe_path", return_value=None):
+            c = FakeComputer({"claude": "/x/c", "brew": "/x/b", "whatsclaw": "/x/w"}, extras=deps.TOOLS)
+            self.wizard(["n", "n"], computer=c, a=args(minimal=True)).run()
+        self.assertIn("Start it:        whatsclaw run", self.text())
+
+    def test_the_real_path_points_into_this_environment(self):
+        c = FakeComputer()
+        w = self.wizard([], computer=c)
+        path = w.exe_path()
+        if path:
+            self.assertTrue(path.startswith(sys.prefix))
+            self.assertTrue(os.path.exists(path))
+
+
 class DryRunTests(Base):
     def test_a_dry_run_lists_what_it_would_do_and_changes_nothing(self):
         c = FakeComputer({"brew": "/x/brew"})
