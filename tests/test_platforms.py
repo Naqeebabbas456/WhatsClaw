@@ -164,7 +164,7 @@ class PathTests(unittest.TestCase):
             with open(os.path.join(home, ".zprofile"), encoding="utf-8") as f:
                 text = f.read()
             self.assertEqual(text.count(plan.PATH_MARK), 1)
-            self.assertIn('export PATH="$HOME/tools:$PATH"', text)
+            self.assertIn('export PATH="$HOME' + os.sep + 'tools:$PATH"', text)
 
     def test_dry_run_changes_nothing_anywhere(self):
         out = []

@@ -40,7 +40,8 @@ class InstallShTests(unittest.TestCase):
         return folder
 
     def run_script(self, folder, *args, env=None):
-        full = dict(os.environ, WHATSCLAW_PYTHON=sys.executable, **(env or {}))
+        full = dict(os.environ, WHATSCLAW_PYTHON=sys.executable)
+        full.update(env or {})   # a test may replace WHATSCLAW_PYTHON
         return subprocess.run([BASH, os.path.join(folder, "install.sh"), *args], capture_output=True, text=True,
                               env=full, cwd=self.dir, stdin=subprocess.DEVNULL, timeout=60)
 
@@ -165,11 +166,17 @@ class InstallShTests(unittest.TestCase):
         with open(old, "w") as f:
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(old, 0o755)
-        env = {"WHATSCLAW_PYTHON": old}
-        if sys.platform != "darwin":
-            r = self.run_script(folder, "--yes", env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("Python 3.9 or newer", r.stdout + r.stderr)
+        # say "Linux" whatever this computer is, so the answer is the same everywhere: no Python and no Homebrew to offer
+        bin_dir = os.path.join(self.dir, "linuxbin")
+        os.makedirs(bin_dir)
+        uname = os.path.join(bin_dir, "uname")
+        with open(uname, "w") as f:
+            f.write("#!/bin/sh\necho Linux\n")
+        os.chmod(uname, 0o755)
+        env = {"WHATSCLAW_PYTHON": old, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
+        r = self.run_script(folder, "--yes", env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Python 3.9 or newer", r.stdout + r.stderr)
         self.assertFalse(os.path.exists(os.path.join(folder, ".venv")))
 
     def test_a_dry_run_creates_nothing_and_passes_the_flags_on(self):
