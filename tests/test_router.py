@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from whatsclaw.backends.base import Backend
-from whatsclaw.router import Router
+from whatsclaw.locks import AgentLock, session_lock_path
+from whatsclaw.router import TERMINAL_BUSY, Router
 from whatsclaw.sessions import SessionStore
 
 
@@ -113,3 +114,49 @@ class RouterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TerminalLockTests(unittest.TestCase):
+    """A session open in `whatsclaw start` is not written to from WhatsApp at the same time."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.backend = FakeBackend()
+        self.router = Router(SessionStore(os.path.join(self.dir.name, "sessions.json")), self.backend,
+                             os.path.join(self.dir.name, "ws"))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def hold(self, name):
+        lock = AgentLock(session_lock_path(self.router.workspace(name)))
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        return lock
+
+    def test_a_message_to_a_session_open_in_a_terminal_is_refused_with_a_reason(self):
+        self.hold("work")
+        reply = self.router.handle("@work hi")
+        self.assertIn("open in a terminal", reply.text)
+        self.assertEqual(self.backend.calls, [])
+
+    def test_other_sessions_are_not_affected(self):
+        self.hold("work")
+        self.assertIn("echo:hi", self.router.handle("@study hi").text)
+
+    def test_it_answers_again_once_the_terminal_lets_go(self):
+        lock = self.hold("work")
+        self.router.handle("@work hi")
+        lock.release()
+        self.assertIn("echo:hi", self.router.handle("@work hi").text)
+
+    def test_the_bridge_lets_go_after_each_turn(self):
+        self.router.handle("@work hi")
+        probe = AgentLock(session_lock_path(self.router.workspace("work")))
+        self.assertTrue(probe.acquire())
+        probe.release()
+
+    def test_the_wording_is_unchanged_by_the_whatsapp_formatter(self):
+        from whatsclaw.style import to_whatsapp
+        text = TERMINAL_BUSY.format(name="work")
+        self.assertEqual(to_whatsapp(text), text)
