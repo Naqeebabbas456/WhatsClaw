@@ -318,6 +318,44 @@ class RefusalTests(Base):
         self.assertEqual(seen, [False])
 
 
+class CommandLineTests(unittest.TestCase):
+    """The words typed after `whatsclaw start` reach the launcher unchanged."""
+
+    def parse(self, *argv):
+        from whatsclaw.cli import build_parser
+        return build_parser().parse_args(["start", *argv])
+
+    def test_every_option_is_read(self):
+        args = self.parse("work", "--agent", "sales", "--token", "t.token", "--model", "opus", "--mode", "plan")
+        self.assertEqual((args.name, args.agent, args.token, args.model, args.mode),
+                         ("work", "sales", "t.token", "opus", "plan"))
+
+    def test_only_the_name_is_needed(self):
+        args = self.parse("work")
+        self.assertEqual((args.agent, args.token, args.model, args.mode), (None, None, None, None))
+
+    def test_a_danger_mode_does_not_exist_here(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse("work", "--mode", "danger")
+        self.assertNotIn("danger", S.MODES)
+        self.assertNotIn("bypassPermissions", S.MODES.values())
+
+    def test_the_name_is_required(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse()
+
+
+class CtrlCTests(unittest.TestCase):
+    def test_ctrl_c_while_claude_runs_ends_quietly_with_the_usual_code(self):
+        with mock.patch("whatsclaw.start.subprocess.call", side_effect=KeyboardInterrupt):
+            self.assertEqual(S._run(["claude"], ".", {}), 130)
+
+    def test_the_exit_code_of_the_program_is_returned(self):
+        with mock.patch("whatsclaw.start.subprocess.call", return_value=3) as call:
+            self.assertEqual(S._run(["claude", "-x"], "/tmp/x", {"A": "1"}), 3)
+        call.assert_called_once_with(["claude", "-x"], cwd="/tmp/x", env={"A": "1"})
+
+
 class OneAgentSetupTests(unittest.TestCase):
     def test_the_old_setup_without_its_key_variable_still_starts(self):
         home = tempfile.mkdtemp(prefix="wcs")
