@@ -182,6 +182,22 @@ class AddTests(Base):
         a = C.load_config(self.home, {}).agents[0]
         self.assertEqual((a.name, a.account), ("helper", "personal"))
         self.assertEqual(FakeClient.keys, ["TYPED-KEY"])
+        self.assertNotIn("TYPED-KEY", self.text(), "the key must never be printed back")
+
+    def test_the_hidden_prompt_is_used_only_for_the_key(self):
+        asked = []
+        answers = iter(["Helper", "claude-cli", "", "file"])
+        manage.cmd_add(ns(interactive=True), self.home, input_fn=lambda prompt: next(answers),
+                       secret_fn=lambda prompt: asked.append(prompt) or "TYPED-KEY", out=self.lines.append,
+                       client_factory=FakeClient, env={})
+        self.assertEqual(len(asked), 1)
+        self.assertIn("API key", asked[0])
+
+    def test_without_a_keyboard_the_key_must_be_given_another_way(self):
+        with self.assertRaises(C.ConfigError) as cm:
+            manage.cmd_add(ns(name="quiet", interactive=False, key_source="file"), self.home, out=self.lines.append,
+                           client_factory=FakeClient, env={})
+        self.assertIn("--key-stdin", str(cm.exception))
 
     def test_interactive_reprompts_on_a_bad_name(self):
         answers = iter(["bad name!", "good", "", "", ""])
