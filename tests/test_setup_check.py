@@ -174,3 +174,23 @@ class CommandLineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuietStartTests(unittest.TestCase):
+    def test_the_libressl_warning_of_apples_python_is_hidden(self):
+        import warnings
+        import whatsclaw  # noqa: F401  (importing the package installs the filter)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            warnings.filterwarnings("ignore", message=r"urllib3 v2 only supports OpenSSL 1\.1\.1\+")
+            warnings.warn("urllib3 v2 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with 'LibreSSL 2.8.3'.")
+        self.assertEqual(caught, [])
+        patterns = [str(f[1].pattern) for f in warnings.filters if f[1] is not None]
+        self.assertTrue(any("urllib3 v2 only supports OpenSSL" in p for p in patterns))
+
+    def test_other_warnings_are_not_hidden(self):
+        import warnings
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            warnings.warn("something else is wrong")
+        self.assertEqual(len(caught), 1)
