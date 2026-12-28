@@ -15,99 +15,31 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
 
-from . import deps
-from .backends.claude_cli import CLAUDE_TESTED
+from . import deps, platforms
+from .plan import (Action, Step, CLAUDE_SCRIPT, POWERSHELL, PATH_MARK, local_bin,  # noqa: F401  (re-exported for callers)
+                   norm_path as _norm)
 
 ALLOWED_HOSTS = ("claude.ai",)
-CLAUDE_SCRIPT = {"unix": "https://claude.ai/install.sh", "windows": "https://claude.ai/install.ps1"}
-POWERSHELL = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
 MAX_SCRIPT_BYTES = 1_000_000
-PATH_MARK = "# added by WhatsClaw setup"
-
-
-@dataclass
-class Action:
-    kind: str                                   # cmd, script, path or launcher
-    args: list = field(default_factory=list)    # the program and its arguments (script: the interpreter)
-    url: str = ""                               # script: where to download it from
-    extra: list = field(default_factory=list)  # script: arguments after the downloaded file
-    path: str = ""                              # path / launcher: the folder
-
-
-@dataclass
-class Step:
-    key: str
-    title: str
-    actions: list = field(default_factory=list)
-    notes: list = field(default_factory=list)
-
-
-def local_bin(home=None):
-    """Where Claude Code's installer puts `claude`, and where WhatsClaw puts its launcher."""
-    return os.path.join(home or os.path.expanduser("~"), ".local", "bin")
-
-
-def _unix(platform):
-    return platform != "windows"
 
 
 # ---------------------------------------------------------------------------
-# plans
+# plans: each one is built by the module for the operating system (whatsclaw/platforms)
 # ---------------------------------------------------------------------------
 def claude_step(platform, pin=False, home=None):
     """Anthropic's own installer for Claude Code. `pin` asks for the version WhatsClaw was tested with."""
-    extra = [CLAUDE_TESTED] if pin else []
-    if _unix(platform):
-        action = Action("script", ["bash"], CLAUDE_SCRIPT["unix"], extra)
-    else:
-        action = Action("script", list(POWERSHELL), CLAUDE_SCRIPT["windows"], extra)
-    return Step("claude", "Claude Code", [action, Action("path", path=local_bin(home))],
-                ["Sign in afterwards by running 'claude' once (it opens your browser), or add a token from "
-                 "'claude setup-token'."])
+    return platforms.for_platform(platform).claude_step(pin, home)
 
 
 def node_step(platform, which=shutil.which, env=None):
     """Node.js, which the Codex install needs on Windows. None when npm is already there."""
-    if which("npm"):
-        return None
-    if platform == "macos":
-        if not which("brew"):
-            return Step("node", "Node.js", notes=["Homebrew is missing, so Node.js can't be installed here. See https://brew.sh."])
-        return Step("node", "Node.js", [Action("cmd", ["brew", "install", "node"])])
-    if platform == "windows":
-        if not which("winget"):
-            return Step("node", "Node.js", notes=["winget is missing. Install Node.js (LTS) from https://nodejs.org, then run setup again."])
-        env = os.environ if env is None else env
-        folder = os.path.join(env.get("ProgramFiles", r"C:\Program Files"), "nodejs")
-        return Step("node", "Node.js", [Action("cmd", ["winget", "install", "-e", "--id", "OpenJS.NodeJS.LTS",
-                                                       "--accept-package-agreements", "--accept-source-agreements"]),
-                                        Action("path", path=folder)])
-    return Step("node", "Node.js", notes=["Install Node.js with your package manager, then run setup again."])
+    return platforms.for_platform(platform).node_step(which, env)
 
 
 def codex_step(platform, which=shutil.which, env=None):
     """The Codex CLI: a Homebrew cask on macOS, npm elsewhere (installing Node.js first when it is missing)."""
-    env = os.environ if env is None else env
-    if platform == "macos":
-        if which("brew"):
-            return [Step("codex", "Codex CLI", [Action("cmd", ["brew", "install", "--cask", "codex"])],
-                         ["Sign in afterwards with: codex login"])]
-        return [Step("codex", "Codex CLI", notes=["Homebrew is missing. Install it from https://brew.sh, then run setup again."])]
-    steps = []
-    node = node_step(platform, which, env)
-    if node is not None:
-        steps.append(node)
-        if not node.actions:
-            return steps  # the note says what to do; nothing more can be planned
-    npm_bin = os.path.join(env.get("APPDATA", os.path.join(os.path.expanduser("~"), "AppData", "Roaming")), "npm") \
-        if platform == "windows" else None
-    actions = [Action("cmd", ["npm", "install", "-g", "@openai/codex"])]
-    if npm_bin:
-        actions.append(Action("path", path=npm_bin))
-    steps.append(Step("codex", "Codex CLI", actions, ["Sign in afterwards with: codex login"]))
-    return steps
+    return platforms.for_platform(platform).codex_steps(which, env)
 
 
 def extras_step(platform, tools, languages=False, which=shutil.which, is_root=None):
@@ -154,114 +86,31 @@ def describe(step):
 # ---------------------------------------------------------------------------
 # PATH and the launcher
 # ---------------------------------------------------------------------------
-def _norm(p):
-    return os.path.normcase(os.path.normpath(os.path.expandvars(p)))
-
-
 def profile_path(platform, shell, home=None):
     """The file in the home folder that the login shell reads, so a folder added to PATH stays there."""
-    home = home or os.path.expanduser("~")
-    name = os.path.basename(shell or "")
-    if name == "zsh" or (platform == "macos" and name != "bash"):
-        return os.path.join(home, ".zprofile")
-    if name == "bash":
-        return os.path.join(home, ".bash_profile" if platform == "macos" else ".bashrc")
-    return os.path.join(home, ".profile")
-
-
-def _add_to_unix_profile(directory, platform, env, home):
-    path = profile_path(platform, env.get("SHELL"), home)
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-    if directory in text or ("$HOME/.local/bin" in text and directory == local_bin(home)):
-        return None
-    shown = directory.replace(home or os.path.expanduser("~"), "$HOME", 1)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(("" if text.endswith("\n") or not text else "\n") + f'{PATH_MARK}\nexport PATH="{shown}:$PATH"\n')
-    return path
-
-
-def _add_to_windows_user_path(directory, winreg_module=None):
-    """Add `directory` to the user's PATH in the registry (kept for every new window). True if it was added."""
-    if winreg_module is None:
-        import winreg as winreg_module
-    w = winreg_module
-    with w.OpenKey(w.HKEY_CURRENT_USER, "Environment", 0, w.KEY_READ | w.KEY_WRITE) as key:
-        try:
-            value, kind = w.QueryValueEx(key, "Path")
-        except FileNotFoundError:
-            value, kind = "", w.REG_EXPAND_SZ
-        parts = [p for p in value.split(";") if p]
-        if any(_norm(p) == _norm(directory) for p in parts):
-            return False
-        w.SetValueEx(key, "Path", 0, kind or w.REG_EXPAND_SZ, ";".join(parts + [directory]))
-    return True
-
-
-def _announce_environment_change():
-    """Tell Windows the environment changed, so new windows see the new PATH without logging out."""
-    try:
-        import ctypes
-        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
-    except Exception:  # not Windows, or the call is refused: the next sign-in picks the change up anyway
-        pass
+    return platforms.for_platform(platform).profile_path(shell, home)
 
 
 def ensure_on_path(directory, platform, env=None, home=None, out=print, dry_run=False, winreg_module=None):
     """Make `directory` part of PATH in this window now and in every new window. Returns True if anything changed."""
     env = os.environ if env is None else env
+    target = platforms.for_platform(platform)
     will = "would add" if dry_run else "adding"
-    sep = ";" if platform == "windows" else ":"   # the separator of the system being set up
+    sep = target.PATH_SEP   # the separator of the system being set up
     changed = False
     if not any(_norm(p) == _norm(directory) for p in env.get("PATH", "").split(sep) if p):
         out(f"  {will} {directory} to PATH for this window")
         if not dry_run:
             env["PATH"] = directory + sep + env.get("PATH", "")
         changed = True
-    if platform == "windows":
-        if dry_run:
-            out(f"  would keep {directory} on your user PATH for new windows")
-            return changed
-        try:
-            if _add_to_windows_user_path(directory, winreg_module):
-                out(f"  kept {directory} on your user PATH for new windows")
-                _announce_environment_change()
-                changed = True
-        except OSError as e:
-            out(f"  could not change the user PATH ({e}); add {directory} in Settings > Environment variables")
-    elif dry_run:
-        out(f"  would add {directory} to PATH in {profile_path(platform, env.get('SHELL'), home)}")
-    else:
-        written = _add_to_unix_profile(directory, platform, env, home)
-        if written:
-            out(f"  added {directory} to PATH in {written}; new windows pick it up")
-            changed = True
+    if target.persist_path(directory, env, home, out, dry_run, winreg_module):
+        changed = True
     return changed
 
 
 def make_launcher(folder, platform, exe, out=print, dry_run=False):
     """A `whatsclaw` file in `folder` that starts the one inside the virtual environment (`exe`)."""
-    if platform == "windows":
-        path = os.path.join(folder, "whatsclaw.cmd")
-        content = f'@"{exe}" %*\r\n'
-    else:
-        path = os.path.join(folder, "whatsclaw")
-        content = None
-    out(f"  launcher {path} -> {exe}")
-    if dry_run:
-        return path
-    os.makedirs(folder, exist_ok=True)
-    if content is not None:
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(content)
-    else:
-        if os.path.islink(path) or os.path.exists(path):
-            os.remove(path)
-        os.symlink(exe, path)
-    return path
+    return platforms.for_platform(platform).make_launcher(folder, exe, out, dry_run)
 
 
 # ---------------------------------------------------------------------------
@@ -338,8 +187,7 @@ def run_step(step, platform, out=print, run=subprocess.run, fetcher=fetch, env=N
             ensure_on_path(a.path, platform, env=env, home=home, out=out, winreg_module=winreg_module)
         elif a.kind == "launcher":
             if exe is None:
-                exe = os.path.join(sys.prefix, "Scripts" if platform == "windows" else "bin",
-                                   "whatsclaw.exe" if platform == "windows" else "whatsclaw")
+                exe = platforms.for_platform(platform).exe_in_prefix(sys.prefix)
             make_launcher(a.path, platform, exe, out=out)
     for note in step.notes:
         out(f"  note: {note}")

@@ -13,21 +13,12 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from . import __version__, deps, guard, installers, manage
+from . import __version__, deps, guard, installers, manage, platforms
 from . import config as C
 from .backends.claude_cli import CLAUDE_TESTED
 from .compat import find_binary, version_of
 
 MIN_PYTHON = (3, 9)
-PYTHON_FIX = {"macos": "brew install python@3.12   (Homebrew: https://brew.sh)",
-              "windows": "winget install -e --id Python.Python.3.12",
-              "linux": "install Python 3.9 or newer with your package manager"}
-CLAUDE_FIX = {"macos": "curl -fsSL https://claude.ai/install.sh | bash",
-              "windows": "irm https://claude.ai/install.ps1 | iex   (in PowerShell)",
-              "linux": "curl -fsSL https://claude.ai/install.sh | bash"}
-CODEX_FIX = {"macos": "brew install --cask codex",
-             "windows": "npm install -g @openai/codex   (needs Node.js: winget install -e --id OpenJS.NodeJS.LTS)",
-             "linux": "npm install -g @openai/codex"}
 # Folders that are synced to the cloud or that the system protects: files get locked there, or access is refused.
 RISKY_FOLDERS = ("downloads", "desktop", "onedrive", "icloud", "mobile documents")
 
@@ -40,10 +31,6 @@ class Item:
     detail: str = ""
     fix: str = ""
     need: str = "optional"   # "required", "ai" (one of Claude or Codex is enough) or "optional"
-
-
-def _family(platform):
-    return platform if platform in ("macos", "windows") else "linux"
 
 
 def _py_text(py):
@@ -65,7 +52,7 @@ def gather(home=None, env=None, which=find_binary, version=version_of, status=de
     """Every item the check reports. Nothing is changed and nothing is installed."""
     env = os.environ if env is None else env
     platform = platform or deps.detect_platform()
-    family = _family(platform)
+    target = platforms.for_platform(platform)   # what is different about this operating system lives there
     py = py or tuple(sys.version_info)
     root = root if root is not None else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     items = []
@@ -73,7 +60,7 @@ def gather(home=None, env=None, which=find_binary, version=version_of, status=de
     ok = tuple(py[:2]) >= MIN_PYTHON
     items.append(Item("python", "Python", "ok" if ok else "miss",
                       f"{_py_text(py)}" + ("" if ok else f" is too old, WhatsClaw needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer"),
-                      "" if ok else PYTHON_FIX[family], "required"))
+                      "" if ok else target.PYTHON_FIX, "required"))
     items.append(Item("whatsclaw", "WhatsClaw", "ok", f"version {__version__}", need="required"))
 
     risky = risky_folder(root)
@@ -86,12 +73,12 @@ def gather(home=None, env=None, which=find_binary, version=version_of, status=de
         v = version([claude]) or "version unknown"
         items.append(Item("claude", "Claude Code", "ok", f"{claude}  ({v}; tested with {CLAUDE_TESTED})", need="ai"))
     else:
-        items.append(Item("claude", "Claude Code", "miss", "not found on PATH", CLAUDE_FIX[family], "ai"))
+        items.append(Item("claude", "Claude Code", "miss", "not found on PATH", target.CLAUDE_FIX, "ai"))
     codex = which("codex")
     if codex:
         items.append(Item("codex", "Codex CLI", "ok", f"{codex}  ({version([codex]) or 'version unknown'})", need="ai"))
     else:
-        items.append(Item("codex", "Codex CLI", "miss", "not found on PATH", CODEX_FIX[family], "ai"))
+        items.append(Item("codex", "Codex CLI", "miss", "not found on PATH", target.CODEX_FIX, "ai"))
 
     found = status()
     for tool in deps.TOOLS:
@@ -104,15 +91,10 @@ def gather(home=None, env=None, which=find_binary, version=version_of, status=de
                       "installed" if has_voice else "not installed",
                       "" if has_voice else 'pip install -e ".[voice]"'))
 
-    if family == "macos":
-        brew = which("brew")
-        items.append(Item("packages", "Homebrew", "ok" if brew else "miss", brew or "not installed (installs the extras)",
-                          "" if brew else "https://brew.sh"))
-    elif family == "windows":
-        winget, choco = which("winget"), which("choco")
-        items.append(Item("packages", "winget / Chocolatey", "ok" if (winget or choco) else "miss",
-                          winget or choco or "neither found (they install the extras)",
-                          "" if (winget or choco) else "update 'App Installer' in the Microsoft Store"))
+    manager = target.package_manager(which)
+    if manager:
+        label, found_it, detail, fix = manager
+        items.append(Item("packages", label, "ok" if found_it else "miss", detail, fix))
 
     n = agent_count(home, env)
     items.append(Item("agent", "WhatsApp agent", "ok" if n else "miss",
@@ -406,8 +388,7 @@ class Wizard:
     def exe_path(self):
         """The whatsclaw program of this environment, by full path. It works in the window setup was started from, where
         the short command may not be on PATH yet (PATH changes only reach windows opened afterwards)."""
-        win = self.platform == "windows"
-        path = os.path.join(sys.prefix, "Scripts" if win else "bin", "whatsclaw.exe" if win else "whatsclaw")
+        path = platforms.for_platform(self.platform).exe_in_prefix(sys.prefix)
         return path if os.path.exists(path) else None
 
     def finish(self):
@@ -423,7 +404,7 @@ class Wizard:
             self.say("WhatsClaw is ready.")
         exe = self.exe_path()
         if exe:
-            shown = f'& "{exe}"' if self.platform == "windows" else f'"{exe}"'
+            shown = platforms.for_platform(self.platform).start_command(exe)
             self.say(f"Start it now:    {shown} run   (leave that window open)\n"
                      "In a new window the short command works too: whatsclaw run")
         else:

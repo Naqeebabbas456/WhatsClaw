@@ -28,7 +28,10 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `start.py` is `whatsclaw start NAME`: Claude Code in the terminal on a chat session (token sign-in, same deny rules as the chat, holds the
   per-session lock from `locks.py` that the router also takes every turn). Human-only; the child is marked as an agent.
 - `setup.py` is `whatsclaw setup` (the check, and the guided `Wizard`); `installers.py` has the plans and the safe runner it uses
-  (Claude Code, Codex, Node, extras, PATH, the launcher). `install.sh` and `install.ps1` at the top are thin starters that find Python,
+  (Claude Code, Codex, Node, extras, PATH, the launcher). Everything that differs by operating system lives in `platforms/` (one
+  module each for macOS, Windows and Linux, all with the same functions, picked by `platforms.for_platform`): `setup.py` and
+  `installers.py` must not branch on the OS themselves (a test checks), so a system-specific fix touches one file.
+  `install.sh` and `install.ps1` at the top are thin starters that find Python,
   build `.venv` and hand over to `whatsclaw setup`. Human-only like `deps --install`. Downloads only from `claude.ai`, never piped into a shell.
 - `session_delete.py` deletes one session (plan first, then execute; `!delete`, `whatsclaw sessions delete`); `sessions.py` also keeps WhatsApp media ids per session for it.
 - `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)
