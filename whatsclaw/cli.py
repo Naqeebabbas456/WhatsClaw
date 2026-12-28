@@ -246,11 +246,17 @@ def build_parser(home=None):
 
     su = sub.add_parser("setup", formatter_class=raw,
                         help="see what WhatsClaw needs on this computer (Python, Claude, Codex, extras) and what is missing",
-                        description="Looks at this computer and reports what WhatsClaw needs: Python, the AI programs (Claude Code,\n"
-                                    "Codex), the optional extras (LibreOffice, Tesseract, Poppler, voice notes) and whether an agent\n"
-                                    "exists. For anything missing it gives the exact fix. --check only looks; it changes nothing.",
-                        epilog="Examples:\n  whatsclaw setup --check")
+                        description="Gets WhatsClaw working on this computer. It looks at what is installed (Python, Claude Code, Codex,\n"
+                                    "LibreOffice, Tesseract, Poppler, voice notes), installs what is missing after asking you, adds your\n"
+                                    "WhatsApp agent, and checks it works. Safe to run again: it only does what is still missing.\n"
+                                    "--check only looks and changes nothing; --dry-run shows what it would do.",
+                        epilog="Examples:\n  whatsclaw setup --check\n  whatsclaw setup --dry-run\n  whatsclaw setup --yes --minimal")
     su.add_argument("--check", action="store_true", help="only look and report; change nothing")
+    su.add_argument("--dry-run", action="store_true", help="show everything setup would do, and do none of it")
+    su.add_argument("--yes", action="store_true", help="take the default answer to every yes/no question (keys are still asked for)")
+    su.add_argument("--minimal", action="store_true", help="skip the optional extras (LibreOffice, OCR, voice notes)")
+    su.add_argument("--skip-ai", action="store_true", help="don't install Claude Code or Codex")
+    su.add_argument("--pin-claude", action="store_true", help="install the Claude Code version WhatsClaw was tested with")
     su.set_defaults(func=lambda args, home: setup.cmd_setup(args, home))
 
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")

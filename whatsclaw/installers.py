@@ -117,6 +117,13 @@ def extras_step(platform, tools, languages=False, which=shutil.which, is_root=No
                 [Action("cmd", list(c)) for c in plan.commands], list(plan.notes))
 
 
+def voice_step(python=None):
+    """Voice notes: the faster-whisper package, installed into the Python that runs WhatsClaw."""
+    return Step("voice", "Voice notes (faster-whisper)",
+                [Action("cmd", [python or sys.executable, "-m", "pip", "install", "faster-whisper>=1.0"])],
+                ["The first voice note downloads a speech model once (about 150 MB for the default one)."])
+
+
 def launcher_step(platform, home=None):
     """`whatsclaw` in any window. Only when this is a virtual environment; otherwise pip already put it on PATH."""
     if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
