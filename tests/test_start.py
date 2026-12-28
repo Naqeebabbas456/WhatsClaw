@@ -1,0 +1,193 @@
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from whatsclaw import config as C
+from whatsclaw import start as S
+from whatsclaw.locks import AgentLock, session_lock_path
+from whatsclaw.sessions import SessionStore
+
+
+class Tty:
+    def isatty(self):
+        return True
+
+
+class Args:
+    def __init__(self, name="work", agent=None, mode=None, model=None, token=None):
+        self.name, self.agent, self.mode, self.model, self.token = name, agent, mode, model, token
+
+
+class Base(unittest.TestCase):
+    CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\n'
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="wcs")
+        with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
+            f.write(self.CONFIG)
+        self.out, self.calls = [], []
+        self.which = mock.patch("whatsclaw.start.find_binary", lambda b: "/usr/bin/claude")
+        self.which.start()
+        self.cmd = mock.patch("whatsclaw.start.command", lambda b: ["claude"])
+        self.cmd.start()
+
+    def tearDown(self):
+        self.which.stop()
+        self.cmd.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def agent_dir(self, name="work"):
+        return C.agent_dir(self.home, name)
+
+    def store(self, name="work"):
+        return SessionStore(os.path.join(self.agent_dir(name), "sessions.json"))
+
+    def start(self, args=None, env=None, code=0):
+        def fake_run(cmd, cwd, env):
+            self.calls.append({"cmd": cmd, "cwd": cwd, "env": env})
+            return code
+
+        return S.cmd_start(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
+                           stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run)
+
+
+class LaunchTests(Base):
+    def test_an_existing_session_is_resumed_by_its_id_in_its_own_folder(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(self.start(), 0)
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[:3], ["claude", "--resume", "11111111-1111-4111-8111-111111111111"])
+        self.assertEqual(self.calls[0]["cwd"], os.path.join(self.agent_dir(), "workspaces", "work"))
+        self.assertTrue(os.path.isdir(self.calls[0]["cwd"]))
+
+    def test_a_new_name_starts_a_new_named_session(self):
+        self.assertEqual(self.start(Args(name="fresh")), 0)
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[1], "--session-id")
+        self.assertRegex(cmd[2], r"^[0-9a-f-]{36}$")
+        self.assertEqual(cmd[3:5], ["--name", "fresh"])
+
+    def test_an_at_sign_and_capitals_are_forgiven(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.start(Args(name="@Work"))
+        self.assertIn("--resume", self.calls[0]["cmd"])
+
+    def test_the_chat_deny_rules_come_last_so_the_terminal_cannot_read_the_keys(self):
+        self.start()
+        cmd = self.calls[0]["cmd"]
+        i = cmd.index("--disallowedTools")
+        self.assertTrue(any("whatsclaw" in r for r in cmd[i + 1:]))
+        self.assertTrue(all(not r.startswith("--") for r in cmd[i + 1:]))  # nothing but rules after it
+
+    def test_the_session_model_or_the_default_is_used_and_a_model_can_be_chosen(self):
+        self.start()
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--model") + 1], "sonnet")
+        self.calls.clear()
+        self.start(Args(model="opus"))
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--model") + 1], "opus")
+        self.assertEqual(self.start(Args(model="gpt-9")), 1)
+        self.assertIn("not a Claude model", self.out[-1])
+
+    def test_modes_map_to_claude_permission_modes_and_never_skip_checks(self):
+        for mode, flag in (("plan", "plan"), ("edits", "acceptEdits"), ("auto", "auto")):
+            self.calls.clear()
+            self.start(Args(mode=mode))
+            cmd = self.calls[0]["cmd"]
+            self.assertEqual(cmd[cmd.index("--permission-mode") + 1], flag)
+        self.calls.clear()
+        self.start()
+        self.assertNotIn("--permission-mode", self.calls[0]["cmd"])
+        self.assertEqual(self.start(Args(mode="danger")), 1)
+        self.assertNotIn("--dangerously-skip-permissions", " ".join(c for call in self.calls for c in call["cmd"]))
+
+    def test_the_exit_code_of_claude_is_passed_through(self):
+        self.assertEqual(self.start(code=3), 3)
+
+    def test_the_child_is_marked_as_an_agent_so_it_cannot_run_the_human_only_commands(self):
+        self.start()
+        self.assertEqual(self.calls[0]["env"].get("WHATSCLAW_AGENT"), "1")
+
+
+class RefusalTests(Base):
+    def test_an_agent_or_a_pipe_cannot_start_it(self):
+        self.assertEqual(self.start(env={"WHATSCLAW_AGENT": "1"}), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_bad_names_are_refused(self):
+        for bad in ("", "has space", "a" * 31, "../x"):
+            self.assertEqual(self.start(Args(name=bad)), 1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_session_of_another_backend_is_refused(self):
+        self.store().put("work", "codex-cli", "abc")
+        self.assertEqual(self.start(), 1)
+        self.assertIn("codex-cli", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_an_agent_that_is_not_claude_is_refused(self):
+        with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[[agent]]\nname = "work"\nbackend = "codex-cli"\ntoken_env = "WC_TEST_KEY_A"\n')
+        self.assertEqual(self.start(), 1)
+        self.assertIn("uses codex-cli", self.out[-1])
+
+    def test_a_missing_claude_program_says_so(self):
+        self.which.stop()
+        with mock.patch("whatsclaw.start.find_binary", lambda b: None):
+            self.assertEqual(self.start(), 1)
+        self.which.start()
+        self.assertIn("not found on PATH", self.out[-1])
+
+    def test_with_two_agents_it_asks_which(self):
+        with open(os.path.join(self.home, "config.toml"), "a", encoding="utf-8") as f:
+            f.write('\n[[agent]]\nname = "home"\ntoken_env = "WC_TEST_KEY_B"\n')
+        self.assertEqual(self.start(), 1)
+        self.assertIn("--agent", self.out[-1])
+        self.assertEqual(self.start(Args(agent="nobody")), 1)
+        self.assertEqual(self.start(Args(agent="home")), 0)
+
+    def test_a_busy_session_is_refused_and_the_lock_is_let_go_afterwards(self):
+        held = AgentLock(session_lock_path(os.path.join(self.agent_dir(), "workspaces", "work")))
+        self.assertTrue(held.acquire())
+        self.assertEqual(self.start(), 1)
+        self.assertIn("busy", self.out[-1])
+        self.assertEqual(self.calls, [])
+        held.release()
+        self.assertEqual(self.start(), 0)
+        probe = AgentLock(session_lock_path(os.path.join(self.agent_dir(), "workspaces", "work")))
+        self.assertTrue(probe.acquire())
+        probe.release()
+
+    def test_the_lock_is_held_while_claude_runs(self):
+        seen = []
+
+        def fake_run(cmd, cwd, env):
+            probe = AgentLock(session_lock_path(cwd))
+            seen.append(probe.acquire())
+            return 0
+
+        S.cmd_start(Args(), self.home, out=self.out.append, env={}, stdin=Tty(), stdout=Tty(),
+                    ancestors=lambda: [], run=fake_run)
+        self.assertEqual(seen, [False])
+
+
+class OneAgentSetupTests(unittest.TestCase):
+    def test_the_old_setup_without_its_key_variable_still_starts(self):
+        home = tempfile.mkdtemp(prefix="wcs")
+        try:
+            SessionStore(os.path.join(home, "sessions.json")).put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+            calls, cwds, out = [], [], []
+            with mock.patch("whatsclaw.start.find_binary", lambda b: "/x/claude"), \
+                    mock.patch("whatsclaw.start.command", lambda b: ["claude"]):
+                code = S.cmd_start(Args(), home, out=out.append, env={}, stdin=Tty(), stdout=Tty(),
+                                   ancestors=lambda: [], run=lambda cmd, cwd, env: (calls.append(cmd), cwds.append(cwd), 0)[-1])
+            self.assertEqual(code, 0)
+            self.assertIn("--resume", calls[0])
+            self.assertEqual(cwds[0], os.path.join(home, "workspaces", "work"))  # the old layout keeps its folders in home
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
