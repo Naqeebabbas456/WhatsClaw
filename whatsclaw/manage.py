@@ -60,7 +60,7 @@ def cmd_add(args, home, input_fn=input, secret_fn=getpass.getpass, out=print, cl
     interactive = _is_interactive(args)
     stdin = stdin or sys.stdin
 
-    def ask(label, value=None, default=None, flag=None, valid=None, secret=False):
+    def ask(label, value=None, default=None, flag=None, valid=None):
         if value is not None:
             return value
         if not interactive:
@@ -69,12 +69,19 @@ def cmd_add(args, home, input_fn=input, secret_fn=getpass.getpass, out=print, cl
             raise C.ConfigError(f"--{flag} is required when not running interactively")
         while True:
             shown = f" [{default}]" if default else ""
-            answer = (secret_fn(f"{label}: ") if secret else input_fn(f"{label}{shown}: ")).strip()
+            answer = input_fn(f"{label}{shown}: ").strip()
             answer = answer or (default or "")
             problem = valid(answer) if valid else None
             if not problem:
                 return answer
             out(f"  {problem}")
+
+    def ask_key(label, flag):
+        """The hidden prompt for the API key. It is kept apart from `ask` so that a key never travels the same way as the
+        ordinary answers (name, backend, ...) that are printed back to the person."""
+        if not interactive:
+            raise C.ConfigError(f"--{flag} is required when not running interactively")
+        return secret_fn(f"{label}: ").strip()
 
     raw = C.read_raw(home)
     started_fresh = not raw
@@ -123,7 +130,7 @@ def cmd_add(args, home, input_fn=input, secret_fn=getpass.getpass, out=print, cl
         if args.key_stdin:
             key = _clean_key(stdin.read())
         else:
-            key = _clean_key(ask("Paste the agent's API key (hidden)", None, flag="key-stdin", secret=True))
+            key = _clean_key(ask_key("Paste the agent's API key (hidden)", "key-stdin"))
         if not key or re.search(r"\s", key):
             raise C.ConfigError("That doesn't look like an API key (empty, or contains spaces).")
 

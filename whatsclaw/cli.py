@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, deps, manage, start
+from . import __version__, deps, manage, setup, start
 from .backends import available
 from .commands import backends_help, chat_help, files_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
@@ -53,7 +53,7 @@ def modes_section():
 
 def epilog(home):
     return "\n\n".join([
-        "Getting started:\n  1. whatsclaw add      add an agent (you need its WhatsApp API key)\n"
+        "Getting started (whatsclaw setup --check shows what is installed and what is missing):\n  1. whatsclaw add      add an agent (you need its WhatsApp API key)\n"
         "  2. whatsclaw doctor   check that everything is ready\n"
         "  3. whatsclaw run      start it, then message your agent in WhatsApp",
         agents_section(),
@@ -243,6 +243,21 @@ def build_parser(home=None):
     st.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
     st.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
     st.set_defaults(func=lambda args, home: start.cmd_start(args, home))
+
+    su = sub.add_parser("setup", formatter_class=raw,
+                        help="see what WhatsClaw needs on this computer (Python, Claude, Codex, extras) and what is missing",
+                        description="Gets WhatsClaw working on this computer. It looks at what is installed (Python, Claude Code, Codex,\n"
+                                    "LibreOffice, Tesseract, Poppler, voice notes), installs what is missing after asking you, adds your\n"
+                                    "WhatsApp agent, and checks it works. Safe to run again: it only does what is still missing.\n"
+                                    "--check only looks and changes nothing; --dry-run shows what it would do.",
+                        epilog="Examples:\n  whatsclaw setup --check\n  whatsclaw setup --dry-run\n  whatsclaw setup --yes --minimal")
+    su.add_argument("--check", action="store_true", help="only look and report; change nothing")
+    su.add_argument("--dry-run", action="store_true", help="show everything setup would do, and do none of it")
+    su.add_argument("--yes", action="store_true", help="take the default answer to every yes/no question (keys are still asked for)")
+    su.add_argument("--minimal", action="store_true", help="skip the optional extras (LibreOffice, OCR, voice notes)")
+    su.add_argument("--skip-ai", action="store_true", help="don't install Claude Code or Codex")
+    su.add_argument("--pin-claude", action="store_true", help="install the Claude Code version WhatsClaw was tested with")
+    su.set_defaults(func=lambda args, home: setup.cmd_setup(args, home))
 
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
     hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")

@@ -35,4 +35,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e .
+      # The macOS installer script is checked for mistakes here (ShellCheck comes with the Ubuntu runner). The Windows one is
+      # parsed and run by the tests themselves, under Windows PowerShell and PowerShell 7 on the Windows runner.
+      - name: Check install.sh with ShellCheck
+        if: runner.os == 'Linux'
+        run: shellcheck -s bash install.sh
       - run: python -m unittest -v
