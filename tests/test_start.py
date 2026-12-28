@@ -1,0 +1,378 @@
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from whatsclaw import config as C
+from whatsclaw import start as S
+from whatsclaw.locks import AgentLock, session_lock_path
+from whatsclaw.sessions import SessionStore
+
+
+class Tty:
+    def isatty(self):
+        return True
+
+
+class Args:
+    def __init__(self, name="work", agent=None, mode=None, model=None, token=None):
+        self.name, self.agent, self.mode, self.model, self.token = name, agent, mode, model, token
+
+
+class Base(unittest.TestCase):
+    CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\n'
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="wcs")
+        with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
+            f.write(self.CONFIG)
+        self.out, self.calls = [], []
+        self.projects = os.path.join(self.home, "claude-projects")
+        self.which = mock.patch("whatsclaw.start.find_binary", lambda b: "/usr/bin/claude")
+        self.which.start()
+        self.cmd = mock.patch("whatsclaw.start.command", lambda b: ["claude"])
+        self.cmd.start()
+
+    def tearDown(self):
+        self.which.stop()
+        self.cmd.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def agent_dir(self, name="work"):
+        return C.agent_dir(self.home, name)
+
+    def store(self, name="work"):
+        return SessionStore(os.path.join(self.agent_dir(name), "sessions.json"))
+
+    def start(self, args=None, env=None, code=0, writes=False):
+        """`writes`: Claude Code leaves a conversation file behind, as it does when something was said."""
+        def fake_run(cmd, cwd, env):
+            self.calls.append({"cmd": cmd, "cwd": cwd, "env": env})
+            if writes:
+                sid = cmd[cmd.index("--resume") + 1] if "--resume" in cmd else cmd[cmd.index("--session-id") + 1]
+                folder = os.path.join(self.projects, "-some-folder")
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, sid + ".jsonl"), "w", encoding="utf-8") as f:
+                    f.write('{"type":"user"}\n')
+            return code
+
+        return S.cmd_start(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
+                           stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run,
+                           claude_projects=self.projects)
+
+
+class LaunchTests(Base):
+    def test_an_existing_session_is_resumed_by_its_id_in_its_own_folder(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(self.start(), 0)
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[:3], ["claude", "--resume", "11111111-1111-4111-8111-111111111111"])
+        self.assertEqual(self.calls[0]["cwd"], os.path.join(self.agent_dir(), "workspaces", "work"))
+        self.assertTrue(os.path.isdir(self.calls[0]["cwd"]))
+
+    def test_a_new_name_starts_a_new_named_session(self):
+        self.assertEqual(self.start(Args(name="fresh")), 0)
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[1], "--session-id")
+        self.assertRegex(cmd[2], r"^[0-9a-f-]{36}$")
+        self.assertEqual(cmd[3:5], ["--name", "fresh"])
+
+    def test_an_at_sign_and_capitals_are_forgiven(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.start(Args(name="@Work"))
+        self.assertIn("--resume", self.calls[0]["cmd"])
+
+    def test_the_chat_deny_rules_come_last_so_the_terminal_cannot_read_the_keys(self):
+        self.start()
+        cmd = self.calls[0]["cmd"]
+        i = cmd.index("--disallowedTools")
+        self.assertTrue(any("whatsclaw" in r for r in cmd[i + 1:]))
+        self.assertTrue(all(not r.startswith("--") for r in cmd[i + 1:]))  # nothing but rules after it
+
+    def test_the_session_model_or_the_default_is_used_and_a_model_can_be_chosen(self):
+        self.start()
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--model") + 1], "sonnet")
+        self.calls.clear()
+        self.start(Args(model="opus"))
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--model") + 1], "opus")
+        self.assertEqual(self.start(Args(model="gpt-9")), 1)
+        self.assertIn("not a Claude model", self.out[-1])
+
+    def test_modes_map_to_claude_permission_modes_and_never_skip_checks(self):
+        for mode, flag in (("plan", "plan"), ("edits", "acceptEdits"), ("auto", "auto")):
+            self.calls.clear()
+            self.start(Args(mode=mode))
+            cmd = self.calls[0]["cmd"]
+            self.assertEqual(cmd[cmd.index("--permission-mode") + 1], flag)
+        self.calls.clear()
+        self.start()
+        self.assertNotIn("--permission-mode", self.calls[0]["cmd"])
+        self.assertEqual(self.start(Args(mode="danger")), 1)
+        self.assertNotIn("--dangerously-skip-permissions", " ".join(c for call in self.calls for c in call["cmd"]))
+
+    def test_the_exit_code_of_claude_is_passed_through(self):
+        self.assertEqual(self.start(code=3), 3)
+
+    def test_the_child_is_marked_as_an_agent_so_it_cannot_run_the_human_only_commands(self):
+        self.start()
+        self.assertEqual(self.calls[0]["env"].get("WHATSCLAW_AGENT"), "1")
+
+
+class SaveAfterExitTests(Base):
+    def test_a_new_session_is_saved_once_something_was_said(self):
+        self.assertEqual(self.start(Args(name="fresh"), writes=True), 0)
+        saved = self.store().get("fresh")
+        self.assertEqual(saved["backend"], "claude-cli")
+        self.assertEqual(saved["id"], self.calls[0]["cmd"][2])
+        self.assertEqual(self.store().last, "fresh")
+        self.assertIn("is saved", self.out[-1])
+
+    def test_an_opened_and_closed_window_leaves_nothing_behind(self):
+        self.start(Args(name="fresh"))
+        self.assertIsNone(self.store().get("fresh"))
+        self.assertIn("was not created", self.out[-1])
+
+    def test_a_resumed_session_stays_and_becomes_the_one_the_chat_continues(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.store().put("other", "claude-cli", "22222222-2222-4222-8222-222222222222")
+        self.start(writes=True)
+        self.assertEqual(self.store().get("work")["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(self.store().last, "work")
+
+    def test_a_resumed_session_whose_file_vanished_is_kept_with_a_note(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.start()
+        self.assertEqual(self.store().get("work")["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertIn("left no saved conversation", self.out[-1])
+
+    def test_the_session_is_saved_even_when_claude_exits_with_an_error_after_writing(self):
+        self.assertEqual(self.start(Args(name="fresh"), code=1, writes=True), 1)
+        self.assertIsNotNone(self.store().get("fresh"))
+
+    def test_the_messages_are_unchanged_by_the_whatsapp_formatter(self):
+        from whatsclaw.style import to_whatsapp
+        self.start(Args(name="fresh"), writes=True)
+        self.start(Args(name="empty"))
+        for text in self.out:
+            self.assertEqual(to_whatsapp(text), text)
+
+
+class TokenTests(Base):
+    CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\nclaude_tokens = ["env:WC_TOK_A", "env:WC_TOK_B"]\n'
+    SECRETS = {"WC_TOK_A": "tok-aaaa-secret-1111", "WC_TOK_B": "tok-bbbb-secret-2222"}
+
+    def setUp(self):
+        super().setUp()
+        self.environ = mock.patch.dict(os.environ, dict(self.SECRETS, ANTHROPIC_API_KEY="an-api-key-value"))
+        self.environ.start()
+        self.version = mock.patch("whatsclaw.start.version_of", lambda cmd: "2.1.358 (Claude Code)")
+        self.version.start()
+
+    def tearDown(self):
+        self.version.stop()
+        self.environ.stop()
+        super().tearDown()
+
+    def run_start(self, args=None):
+        return self.start(args, env=dict(self.SECRETS))
+
+    def pool(self):
+        from whatsclaw.runtime import make_token_pool
+        return make_token_pool(C.load_config(self.home, dict(self.SECRETS)).agent("work"), self.home, dict(self.SECRETS))
+
+    def label(self, which):
+        return [r["label"] for r in self.pool().snapshot()][which]
+
+    def test_the_first_usable_token_signs_claude_in(self):
+        self.assertEqual(self.run_start(), 0)
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_A"])
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"], "1")
+        self.assertIn(self.label(0), self.out[0])
+
+    def test_a_token_at_its_limit_is_skipped(self):
+        self.pool().mark_limited(self.label(0), 4_000_000_000)
+        self.run_start()
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_B"])
+
+    def test_token_picks_one_by_name(self):
+        self.run_start(Args(token=self.label(1)))
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_B"])
+
+    def test_a_named_token_that_is_limited_or_unknown_is_refused_with_a_reason(self):
+        self.pool().mark_limited(self.label(1), 4_000_000_000)
+        self.assertEqual(self.run_start(Args(token=self.label(1))), 1)
+        self.assertIn("usage limit", self.out[-1])
+        self.assertEqual(self.run_start(Args(token="nope")), 1)
+        self.assertIn("no token called", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_when_every_token_is_used_up_it_says_when_the_first_is_back(self):
+        for i in (0, 1):
+            self.pool().mark_limited(self.label(i), 4_000_000_000)
+        self.assertEqual(self.run_start(), 1)
+        self.assertIn("unusable right now", self.out[-1])
+        self.assertIn("claude-token list", self.out[-1])
+
+    def test_the_token_is_never_on_the_command_line_or_in_what_is_printed(self):
+        self.run_start()
+        for secret in self.SECRETS.values():
+            self.assertNotIn(secret, " ".join(self.calls[0]["cmd"]))
+            self.assertNotIn(secret, "\n".join(self.out))
+
+    def test_an_api_key_and_the_agents_own_token_variables_are_kept_out_of_the_program(self):
+        self.run_start()
+        env = self.calls[0]["env"]
+        for name in ("ANTHROPIC_API_KEY", "WC_TOK_A", "WC_TOK_B"):
+            self.assertNotIn(name, env)
+
+    def test_a_resumed_session_may_continue_under_another_token(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.run_start()
+        self.assertIn("--allow-account-switch", self.calls[0]["cmd"])
+
+    def test_an_old_claude_without_the_switch_flag_is_not_given_it(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        with mock.patch("whatsclaw.start.version_of", lambda cmd: "2.1.300 (Claude Code)"):
+            self.run_start()
+        self.assertNotIn("--allow-account-switch", self.calls[0]["cmd"])
+
+
+class LoginTests(Base):
+    def test_without_tokens_the_claude_login_on_the_computer_is_used(self):
+        self.start()
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", self.calls[0]["env"])
+        self.assertIn("Claude login on this computer", self.out[0])
+        self.assertNotIn("--allow-account-switch", self.calls[0]["cmd"])
+
+    def test_naming_a_token_the_agent_does_not_have_is_refused(self):
+        self.assertEqual(self.start(Args(token="x")), 1)
+        self.assertIn("claude-token add work", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_an_api_key_stays_when_no_token_is_used(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "an-api-key-value"}):
+            self.start()
+        self.assertIn("ANTHROPIC_API_KEY", self.calls[0]["env"])
+
+
+class RefusalTests(Base):
+    def test_an_agent_or_a_pipe_cannot_start_it(self):
+        self.assertEqual(self.start(env={"WHATSCLAW_AGENT": "1"}), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_bad_names_are_refused(self):
+        for bad in ("", "has space", "a" * 31, "../x"):
+            self.assertEqual(self.start(Args(name=bad)), 1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_session_of_another_backend_is_refused(self):
+        self.store().put("work", "codex-cli", "abc")
+        self.assertEqual(self.start(), 1)
+        self.assertIn("codex-cli", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_an_agent_that_is_not_claude_is_refused(self):
+        with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[[agent]]\nname = "work"\nbackend = "codex-cli"\ntoken_env = "WC_TEST_KEY_A"\n')
+        self.assertEqual(self.start(), 1)
+        self.assertIn("uses codex-cli", self.out[-1])
+
+    def test_a_missing_claude_program_says_so(self):
+        self.which.stop()
+        with mock.patch("whatsclaw.start.find_binary", lambda b: None):
+            self.assertEqual(self.start(), 1)
+        self.which.start()
+        self.assertIn("not found on PATH", self.out[-1])
+
+    def test_with_two_agents_it_asks_which(self):
+        with open(os.path.join(self.home, "config.toml"), "a", encoding="utf-8") as f:
+            f.write('\n[[agent]]\nname = "home"\ntoken_env = "WC_TEST_KEY_B"\n')
+        self.assertEqual(self.start(), 1)
+        self.assertIn("--agent", self.out[-1])
+        self.assertEqual(self.start(Args(agent="nobody")), 1)
+        self.assertEqual(self.start(Args(agent="home")), 0)
+
+    def test_a_busy_session_is_refused_and_the_lock_is_let_go_afterwards(self):
+        held = AgentLock(session_lock_path(os.path.join(self.agent_dir(), "workspaces", "work")))
+        self.assertTrue(held.acquire())
+        self.assertEqual(self.start(), 1)
+        self.assertIn("busy", self.out[-1])
+        self.assertEqual(self.calls, [])
+        held.release()
+        self.assertEqual(self.start(), 0)
+        probe = AgentLock(session_lock_path(os.path.join(self.agent_dir(), "workspaces", "work")))
+        self.assertTrue(probe.acquire())
+        probe.release()
+
+    def test_the_lock_is_held_while_claude_runs(self):
+        seen = []
+
+        def fake_run(cmd, cwd, env):
+            probe = AgentLock(session_lock_path(cwd))
+            seen.append(probe.acquire())
+            return 0
+
+        S.cmd_start(Args(), self.home, out=self.out.append, env={}, stdin=Tty(), stdout=Tty(),
+                    ancestors=lambda: [], run=fake_run)
+        self.assertEqual(seen, [False])
+
+
+class CommandLineTests(unittest.TestCase):
+    """The words typed after `whatsclaw start` reach the launcher unchanged."""
+
+    def parse(self, *argv):
+        from whatsclaw.cli import build_parser
+        return build_parser().parse_args(["start", *argv])
+
+    def test_every_option_is_read(self):
+        args = self.parse("work", "--agent", "sales", "--token", "t.token", "--model", "opus", "--mode", "plan")
+        self.assertEqual((args.name, args.agent, args.token, args.model, args.mode),
+                         ("work", "sales", "t.token", "opus", "plan"))
+
+    def test_only_the_name_is_needed(self):
+        args = self.parse("work")
+        self.assertEqual((args.agent, args.token, args.model, args.mode), (None, None, None, None))
+
+    def test_a_danger_mode_does_not_exist_here(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse("work", "--mode", "danger")
+        self.assertNotIn("danger", S.MODES)
+        self.assertNotIn("bypassPermissions", S.MODES.values())
+
+    def test_the_name_is_required(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse()
+
+
+class CtrlCTests(unittest.TestCase):
+    def test_ctrl_c_while_claude_runs_ends_quietly_with_the_usual_code(self):
+        with mock.patch("whatsclaw.start.subprocess.call", side_effect=KeyboardInterrupt):
+            self.assertEqual(S._run(["claude"], ".", {}), 130)
+
+    def test_the_exit_code_of_the_program_is_returned(self):
+        with mock.patch("whatsclaw.start.subprocess.call", return_value=3) as call:
+            self.assertEqual(S._run(["claude", "-x"], "/tmp/x", {"A": "1"}), 3)
+        call.assert_called_once_with(["claude", "-x"], cwd="/tmp/x", env={"A": "1"})
+
+
+class OneAgentSetupTests(unittest.TestCase):
+    def test_the_old_setup_without_its_key_variable_still_starts(self):
+        home = tempfile.mkdtemp(prefix="wcs")
+        try:
+            SessionStore(os.path.join(home, "sessions.json")).put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+            calls, cwds, out = [], [], []
+            with mock.patch("whatsclaw.start.find_binary", lambda b: "/x/claude"), \
+                    mock.patch("whatsclaw.start.command", lambda b: ["claude"]):
+                code = S.cmd_start(Args(), home, out=out.append, env={}, stdin=Tty(), stdout=Tty(),
+                                   ancestors=lambda: [], run=lambda cmd, cwd, env: (calls.append(cmd), cwds.append(cwd), 0)[-1],
+                                   claude_projects=os.path.join(home, "no-projects"))
+            self.assertEqual(code, 0)
+            self.assertIn("--resume", calls[0])
+            self.assertEqual(cwds[0], os.path.join(home, "workspaces", "work"))  # the old layout keeps its folders in home
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

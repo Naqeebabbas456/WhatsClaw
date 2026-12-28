@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from whatsclaw.locks import AgentLock, is_running
+from whatsclaw.locks import AgentLock, is_running, session_lock_path
 
 HOLD = """
 import sys, time
@@ -78,3 +78,34 @@ class LockTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionLockTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.work = os.path.join(self.dir.name, "workspaces", "cv")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_the_lock_lives_in_the_session_folder(self):
+        self.assertEqual(os.path.dirname(session_lock_path(self.work)), self.work)
+
+    def test_one_holder_at_a_time_and_it_frees_on_release(self):
+        a, b = AgentLock(session_lock_path(self.work)), AgentLock(session_lock_path(self.work))
+        self.assertTrue(a.acquire())
+        self.assertFalse(b.acquire())
+        a.release()
+        self.assertTrue(b.acquire())
+        b.release()
+
+    def test_a_held_lock_in_another_process_is_seen(self):
+        proc = subprocess.Popen([sys.executable, "-c", HOLD, session_lock_path(self.work)], stdout=subprocess.PIPE,
+                                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), b"locked")
+            self.assertTrue(is_running(session_lock_path(self.work)))
+        finally:
+            proc.kill()
+            proc.wait()
+        self.assertFalse(is_running(session_lock_path(self.work)))

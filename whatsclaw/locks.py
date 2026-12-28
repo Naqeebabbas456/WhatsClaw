@@ -78,6 +78,16 @@ class AgentLock:
             return None
 
 
+SESSION_LOCK_NAME = ".terminal.lock"
+
+
+def session_lock_path(workspace):
+    """The lock file of one session, in its working folder. The bridge holds it while it answers a message in that
+    session, and `whatsclaw start` holds it for as long as the terminal has the session open, so two programs never
+    write to one Claude session at once (that corrupts it). Same mechanism as the agent lock, so it works on Windows."""
+    return os.path.join(workspace, SESSION_LOCK_NAME)
+
+
 def is_running(path):
     """True if another process currently holds the lock at `path`."""
     if not os.path.exists(path):

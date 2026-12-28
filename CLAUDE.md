@@ -12,6 +12,8 @@ Each agent has its own key, backend and sessions. See README.md for what it does
   commit. A test runs it on this repository, so a committed key fails the suite.
 - Check `!resume ID` against the real `claude` (uses your login, a few tiny requests, cleans up after itself):
   `python3 scripts/live_check_resume.py`
+- Check `whatsclaw start` against the real `claude` in a pseudo-terminal (macOS/Linux; two tiny haiku requests; answers Claude Code's
+  trust question for its throwaway folder and removes that entry from `~/.claude.json`): `python3 scripts/live_check_start.py`
 - Check `!delete` the same way (two throwaway sessions, deletes one, removes everything it made): `python3 scripts/live_check_delete.py`
 
 ## Where things are
@@ -19,6 +21,8 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `whatsclaw/bot.py` receives messages and sends replies. `router.py` decides what a message means (`@name`, `!command`, `+mode`).
 - `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
+- `start.py` is `whatsclaw start NAME`: Claude Code in the terminal on a chat session (token sign-in, same deny rules as the chat, holds the
+  per-session lock from `locks.py` that the router also takes every turn). Human-only; the child is marked as an agent.
 - `session_delete.py` deletes one session (plan first, then execute; `!delete`, `whatsclaw sessions delete`); `sessions.py` also keeps WhatsApp media ids per session for it.
 - `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)
   for `!resume`. Anything that unlocks reading them (`allow-resume`) is human-only, like `allow-send`.

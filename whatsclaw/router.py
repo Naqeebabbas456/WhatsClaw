@@ -30,6 +30,7 @@ from .approvals import parse_answer
 from .backends.base import BackendError, SessionLost
 from .commands import whatsapp_help
 from .compat import safe_component
+from .locks import AgentLock, session_lock_path
 from .media import compose_prompt
 from . import models as M
 from .modes import CHAT, DANGER, DEFAULT, LABELS, MODES, PLAN, parse_tokens, resolve, tag
@@ -44,6 +45,8 @@ PLAIN_RESUME_RE = re.compile(r"^resume\s+@?(\S+)\s*$", re.I)  # "resume work": o
 RESUME_LIST = 10
 RESUME_ALL = 8
 SESSION_NAME_RE = re.compile(r"^[a-z0-9_-]{1,30}$")
+TERMINAL_BUSY = ("@{name} is open in a terminal on the computer right now (whatsclaw start), so I can't answer in it from "
+                 "here. Close it there, then send your message again.")
 RESUME_USAGE = "Usage: !resume (the list), !resume 2, !resume NAME, !resume ID, !resume ID same, !resume ID as NAME"
 RESUME_OFF = ("Resuming a Claude session from this computer is turned off. To turn it on, run this yourself in a terminal "
               "on that computer: whatsclaw allow-resume {name}")
@@ -769,6 +772,17 @@ class Router:
         self.store.add_media(self.store.last, ids)
 
     def _ask(self, name, body, attachments, io=None, mode=CHAT, model=None):
+        """Answer one message in a session. Only one program may use a session at a time: when `whatsclaw start` has it
+        open in a terminal, say so instead of writing to the same Claude session from two places."""
+        lock = AgentLock(session_lock_path(self.workspace(name)))
+        if not lock.acquire():
+            return Reply(TERMINAL_BUSY.format(name=name))
+        try:
+            return self._ask_locked(name, body, attachments, io, mode, model)
+        finally:
+            lock.release()
+
+    def _ask_locked(self, name, body, attachments, io=None, mode=CHAT, model=None):
         sess = self.store.get(name)
         if sess and sess["backend"] != self.backend.name:
             return Reply(f"Session @{name} was made with the {sess['backend']} backend but "
