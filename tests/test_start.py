@@ -28,6 +28,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
             f.write(self.CONFIG)
         self.out, self.calls = [], []
+        self.projects = os.path.join(self.home, "claude-projects")
         self.which = mock.patch("whatsclaw.start.find_binary", lambda b: "/usr/bin/claude")
         self.which.start()
         self.cmd = mock.patch("whatsclaw.start.command", lambda b: ["claude"])
@@ -44,13 +45,21 @@ class Base(unittest.TestCase):
     def store(self, name="work"):
         return SessionStore(os.path.join(self.agent_dir(name), "sessions.json"))
 
-    def start(self, args=None, env=None, code=0):
+    def start(self, args=None, env=None, code=0, writes=False):
+        """`writes`: Claude Code leaves a conversation file behind, as it does when something was said."""
         def fake_run(cmd, cwd, env):
             self.calls.append({"cmd": cmd, "cwd": cwd, "env": env})
+            if writes:
+                sid = cmd[cmd.index("--resume") + 1] if "--resume" in cmd else cmd[cmd.index("--session-id") + 1]
+                folder = os.path.join(self.projects, "-some-folder")
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, sid + ".jsonl"), "w", encoding="utf-8") as f:
+                    f.write('{"type":"user"}\n')
             return code
 
         return S.cmd_start(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
-                           stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run)
+                           stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run,
+                           claude_projects=self.projects)
 
 
 class LaunchTests(Base):
@@ -108,6 +117,45 @@ class LaunchTests(Base):
     def test_the_child_is_marked_as_an_agent_so_it_cannot_run_the_human_only_commands(self):
         self.start()
         self.assertEqual(self.calls[0]["env"].get("WHATSCLAW_AGENT"), "1")
+
+
+class SaveAfterExitTests(Base):
+    def test_a_new_session_is_saved_once_something_was_said(self):
+        self.assertEqual(self.start(Args(name="fresh"), writes=True), 0)
+        saved = self.store().get("fresh")
+        self.assertEqual(saved["backend"], "claude-cli")
+        self.assertEqual(saved["id"], self.calls[0]["cmd"][2])
+        self.assertEqual(self.store().last, "fresh")
+        self.assertIn("is saved", self.out[-1])
+
+    def test_an_opened_and_closed_window_leaves_nothing_behind(self):
+        self.start(Args(name="fresh"))
+        self.assertIsNone(self.store().get("fresh"))
+        self.assertIn("was not created", self.out[-1])
+
+    def test_a_resumed_session_stays_and_becomes_the_one_the_chat_continues(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.store().put("other", "claude-cli", "22222222-2222-4222-8222-222222222222")
+        self.start(writes=True)
+        self.assertEqual(self.store().get("work")["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(self.store().last, "work")
+
+    def test_a_resumed_session_whose_file_vanished_is_kept_with_a_note(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.start()
+        self.assertEqual(self.store().get("work")["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertIn("left no saved conversation", self.out[-1])
+
+    def test_the_session_is_saved_even_when_claude_exits_with_an_error_after_writing(self):
+        self.assertEqual(self.start(Args(name="fresh"), code=1, writes=True), 1)
+        self.assertIsNotNone(self.store().get("fresh"))
+
+    def test_the_messages_are_unchanged_by_the_whatsapp_formatter(self):
+        from whatsclaw.style import to_whatsapp
+        self.start(Args(name="fresh"), writes=True)
+        self.start(Args(name="empty"))
+        for text in self.out:
+            self.assertEqual(to_whatsapp(text), text)
 
 
 class RefusalTests(Base):
@@ -181,7 +229,8 @@ class OneAgentSetupTests(unittest.TestCase):
             with mock.patch("whatsclaw.start.find_binary", lambda b: "/x/claude"), \
                     mock.patch("whatsclaw.start.command", lambda b: ["claude"]):
                 code = S.cmd_start(Args(), home, out=out.append, env={}, stdin=Tty(), stdout=Tty(),
-                                   ancestors=lambda: [], run=lambda cmd, cwd, env: (calls.append(cmd), cwds.append(cwd), 0)[-1])
+                                   ancestors=lambda: [], run=lambda cmd, cwd, env: (calls.append(cmd), cwds.append(cwd), 0)[-1],
+                                   claude_projects=os.path.join(home, "no-projects"))
             self.assertEqual(code, 0)
             self.assertIn("--resume", calls[0])
             self.assertEqual(cwds[0], os.path.join(home, "workspaces", "work"))  # the old layout keeps its folders in home

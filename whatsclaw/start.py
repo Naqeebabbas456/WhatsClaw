@@ -8,6 +8,7 @@ import re
 import subprocess
 import uuid
 
+from . import claude_sessions as cs
 from . import config as C
 from . import guard
 from . import models as M
@@ -118,9 +119,23 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
         cmd += ["--disallowedTools", *claude_deny_rules(home)]
         out(f"Opening @{name} (agent {agent.name}) in Claude Code. " + ("Resuming it." if sess else "A new session."))
         code = (run or _run)(cmd, cwd=work, env=agent_env())
+        _remember(store, name, session_id, bool(sess), claude_projects or cs.projects_root(env), out)
     finally:
         lock.release()
     return code or 0
+
+
+def _remember(store, name, session_id, existed, root, out):
+    """After Claude Code closes: make the chat able to continue what was said here. A new session is saved only if
+    Claude Code actually wrote a conversation, so opening a window and closing it again leaves nothing half-made."""
+    written = bool(cs.find(session_id, root))
+    if written:
+        store.put(name, BACKEND, session_id)  # also makes it the session the chat continues
+        out(f"@{name} is saved. In WhatsApp, send @{name} and your message to carry on.")
+    elif not existed:
+        out(f"Nothing was said, so @{name} was not created.")
+    else:
+        out(f"Claude Code left no saved conversation for @{name}; the chat will start it again from its last messages.")
 
 
 def _run(cmd, cwd, env):
