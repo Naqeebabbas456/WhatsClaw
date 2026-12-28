@@ -121,12 +121,12 @@ class TerminalLockTests(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
+        # Cleanups run last-in-first-out, so a lock taken by hold() is let go before its folder is deleted. Windows
+        # refuses to delete a file that is still open; tearDown would run too early for that.
+        self.addCleanup(self.dir.cleanup)
         self.backend = FakeBackend()
         self.router = Router(SessionStore(os.path.join(self.dir.name, "sessions.json")), self.backend,
                              os.path.join(self.dir.name, "ws"))
-
-    def tearDown(self):
-        self.dir.cleanup()
 
     def hold(self, name):
         lock = AgentLock(session_lock_path(self.router.workspace(name)))
