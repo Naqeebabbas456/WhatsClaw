@@ -34,16 +34,21 @@ cd WhatsClaw
 bash install.sh
 ```
 
-Windows 10 and 11 (PowerShell):
+Windows 10 and 11 (PowerShell, or cmd):
 
 ```
 git clone https://github.com/Naqeebabbas456/WhatsClaw.git
 cd WhatsClaw
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+.\install.cmd
 ```
 
-The `-ExecutionPolicy Bypass` applies to that one run only. Nothing about your PowerShell settings is changed, and the
-script never needs `Activate.ps1`.
+You can also just double-click `install.cmd`; the window stays open at the end so you can read the result. `install.cmd`
+runs `install.ps1` for you with the execution-policy setting that one run needs. It applies to that one run only: nothing
+about your PowerShell settings is changed, and the script never needs `Activate.ps1`. (If you would rather call it
+yourself: `powershell -ExecutionPolicy Bypass -File .\install.ps1`.)
+
+These two commands are the only ones that differ by system, and you run them once. Afterwards `whatsclaw setup` is the same
+on every system.
 
 The script finds Python 3.9 or newer (offering Homebrew's Python on a Mac, or winget's on Windows, if there is none),
 makes a private environment in `.venv`, installs WhatsClaw into it, then runs `whatsclaw setup`. Setup:
@@ -67,14 +72,15 @@ missing. You can also run just the check, or just the setup, any time:
 | `whatsclaw setup --skip-ai` | Does not install Claude Code or Codex. |
 | `whatsclaw setup --pin-claude` | Installs the Claude Code version WhatsClaw was tested with. |
 
-`install.sh` and `install.ps1` pass these on (on Windows the first four are written `-DryRun`, `-Yes`, `-Minimal`,
-`-SkipAi`). Set `WHATSCLAW_PYTHON` to the Python you want them to use.
+`install.sh`, `install.cmd` and `install.ps1` pass these on. The spellings with two dashes work on every system, for
+example `.\install.cmd --dry-run` (on Windows `-DryRun`, `-Yes`, `-Minimal` and `-SkipAi` work too). Set `WHATSCLAW_PYTHON`
+to the Python you want them to use.
 
 What it downloads: Claude Code's installer from `claude.ai` (downloaded, saved, then run; never piped into a shell),
 and, only if you say yes, Homebrew's installer on a Mac or Python through winget on Windows. Everything else comes from
 your package manager. It never uses `sudo` itself, never asks for administrator rights itself, and writes your keys only
 to `~/.whatsclaw/keys/`. A record of each run, with no keys, goes to `~/.whatsclaw/setup.log`. Read the scripts first if
-you like: they are `install.sh` and `install.ps1` in the repository.
+you like: they are `install.sh`, `install.cmd` and `install.ps1` in the repository.
 
 Folders to avoid: Downloads, Desktop, iCloud and OneDrive. macOS blocks some access there ("Operation not permitted") and
 cloud sync can lock files, so the installer warns and suggests your home folder (`~/WhatsClaw`, or `C:\Users\you\WhatsClaw`).

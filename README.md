@@ -59,27 +59,32 @@ first and asks before it installs anything. WhatsClaw was built and tested with 
 **1. Create an agent in WhatsApp** (Settings > Agents). Open its chat, then **Chat info > API key**, and copy the key.
 Treat it like a password.
 
-**2. Run the installer.** On a Mac, in Terminal:
+**2. Run the installer for your system.** This is the only step that differs. Open a terminal and get the code:
 
 ```
 git clone https://github.com/Naqeebabbas456/WhatsClaw.git
 cd WhatsClaw
+```
+
+Then run the one that matches your computer. On a **Mac**:
+
+```
 bash install.sh
 ```
 
-On Windows, in PowerShell:
+On **Windows** (or just double-click `install.cmd`):
 
 ```
-git clone https://github.com/Naqeebabbas456/WhatsClaw.git
-cd WhatsClaw
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+.\install.cmd
 ```
 
-When it asks, paste the agent's key. It is typed hidden, and WhatsClaw tests it with WhatsApp before saving. If it asks
-you to sign in to Claude or Codex, do that in the browser it opens. It is safe to run again: it only does what is still
-missing. To look first, add `--dry-run` (Windows: `-DryRun`). No git? Download the ZIP from GitHub, unzip it, and run the
-same script inside the folder. Prefer to do it by hand (install with pip, then run `whatsclaw add` to add the agent)? See
-[Installation](docs/installation.md#by-hand).
+It gets Python and WhatsClaw ready, then runs `whatsclaw setup` for you. When it asks, paste the agent's key: it is typed
+hidden, and WhatsClaw tests it with WhatsApp before saving. If it asks you to sign in to Claude or Codex, do that in the
+browser it opens. No git? Download the ZIP from GitHub, unzip it, and run the same file inside the folder. Prefer to do it
+by hand (install with pip, then run `whatsclaw add` to add the agent)? See [Installation](docs/installation.md#by-hand).
+
+From now on one command does the same on every system: `whatsclaw setup`. It asks before it installs anything and is safe
+to run again, because it only does what is still missing. Add `--check` to only look, or `--dry-run` to see the steps first.
 
 **3. Start it** (the installer's last message gives the exact command):
 

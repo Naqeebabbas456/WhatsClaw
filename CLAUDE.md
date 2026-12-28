@@ -12,9 +12,10 @@ Each agent has its own key, backend and sessions. See README.md for what it does
   commit. A test runs it on this repository, so a committed key fails the suite.
 - Check `!resume ID` against the real `claude` (uses your login, a few tiny requests, cleans up after itself):
   `python3 scripts/live_check_resume.py`
-- Look at what the installers would do, changing nothing: `bash install.sh --dry-run` (Windows: `install.ps1 -DryRun`), or
+- Look at what the installers would do, changing nothing: `bash install.sh --dry-run` (Windows: `.\install.cmd --dry-run`), or
   `.venv/bin/whatsclaw setup --check`. `install.sh` must stay valid for the bash 3.2 that ships with macOS and pass `shellcheck -s bash`;
-  `install.ps1` must stay plain ASCII and use only syntax Windows PowerShell 5.1 understands. Tests run both (PowerShell when
+  `install.ps1` must stay plain ASCII and use only syntax Windows PowerShell 5.1 understands. `install.cmd` stays CRLF, ASCII and free of
+  labels/goto. Tests run all three (PowerShell when
   `powershell` or `pwsh` is on PATH, which CI has).
 - Check `whatsclaw start` against the real `claude` in a pseudo-terminal (macOS/Linux; two tiny haiku requests; answers Claude Code's
   trust question for its throwaway folder and removes that entry from `~/.claude.json`): `python3 scripts/live_check_start.py`
@@ -31,7 +32,7 @@ Each agent has its own key, backend and sessions. See README.md for what it does
   (Claude Code, Codex, Node, extras, PATH, the launcher). Everything that differs by operating system lives in `platforms/` (one
   module each for macOS, Windows and Linux, all with the same functions, picked by `platforms.for_platform`): `setup.py` and
   `installers.py` must not branch on the OS themselves (a test checks), so a system-specific fix touches one file.
-  `install.sh` and `install.ps1` at the top are thin starters that find Python,
+  `install.sh` and `install.cmd` (which runs `install.ps1`) at the top are thin starters, one per system, that find Python,
   build `.venv` and hand over to `whatsclaw setup`. Human-only like `deps --install`. Downloads only from `claude.ai`, never piped into a shell.
 - `session_delete.py` deletes one session (plan first, then execute; `!delete`, `whatsclaw sessions delete`); `sessions.py` also keeps WhatsApp media ids per session for it.
 - `sessions.py` named sessions and when they were used; `claude_sessions.py` reads Claude Code's own saved sessions (read-only, keys masked)
