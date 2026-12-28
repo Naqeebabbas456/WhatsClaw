@@ -205,7 +205,9 @@ main() {
     if ! py="$(find_python)"; then
         say "Python $MIN_MAJOR.$MIN_MINOR or newer was not found."
         if [ "$(uname -s)" = "Darwin" ]; then
-            install_python_with_brew || { [ "$DRY_RUN" = 1 ] && py="python3" || die "Python $MIN_MAJOR.$MIN_MINOR or newer is needed."; }
+            if ! install_python_with_brew; then
+                if [ "$DRY_RUN" = 1 ]; then py="python3"; else die "Python $MIN_MAJOR.$MIN_MINOR or newer is needed."; fi
+            fi
             [ "$DRY_RUN" = 1 ] || py="$(find_python)" || die "Python was installed but I can't find it. Open a new Terminal window and run this again."
         else
             die "Install Python $MIN_MAJOR.$MIN_MINOR or newer with your package manager (for example: sudo apt install python3 python3-venv), then run this again."
