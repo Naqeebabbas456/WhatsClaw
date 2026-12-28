@@ -9,13 +9,16 @@ import subprocess
 import uuid
 
 from . import claude_sessions as cs
+from . import claude_tokens as T
 from . import config as C
 from . import guard
 from . import models as M
 from .approvals import claude_deny_rules
-from .compat import agent_env, command, find_binary, safe_component
+from .backends.claude_cli import CLAUDE_SWITCH_MIN, parse_version
+from .compat import agent_env, command, find_binary, safe_component, version_of
 from .locks import AgentLock, session_lock_path
 from .router import SESSION_NAME_RE
+from .runtime import hide_secrets, make_token_pool
 from .sessions import SessionStore
 
 MODES = {  # the terminal modes: Claude Code's own permission mode, never a mode that skips the checks
@@ -66,6 +69,46 @@ def _model_flags(agent, cfg, store, name, wanted, out):
     return ["--model", model] if model else []
 
 
+def _sign_in(agent, home, env, wanted, out):
+    """How Claude Code signs in for this run: ({variables to add}, label), or None when it should not start.
+
+    An agent with a token list uses the first token that is not at its limit (or the one named with --token). The token
+    goes into the environment of that one program: never onto a command line, never printed (only its label is)."""
+    pool = make_token_pool(agent, home, env)
+    if pool is None:
+        if wanted:
+            out(f"Agent {agent.name!r} has no Claude tokens. Add one with: whatsclaw claude-token add {agent.name}")
+            return None
+        return {}, None
+    rows = {r["label"]: r for r in pool.snapshot()}
+    usable = dict(pool.usable())
+    if wanted:
+        label = wanted
+        if label not in rows:
+            out(f"There is no token called {wanted!r}. Yours: {', '.join(rows) or 'none'}")
+            return None
+        if label not in usable:
+            row = rows[label]
+            why = {"limited": "at its usage limit" + (f", back at {T.when(row['until'])}" if row["until"] else ""),
+                   "dead": "rejected by Claude (make a new one with 'claude setup-token')",
+                   "missing": "not readable: " + row["detail"]}.get(row["state"], row["state"])
+            out(f"Token {label!r} is {why}.")
+            return None
+    elif usable:
+        label = next(iter(usable))
+    else:
+        soon = pool.earliest_reset()
+        out("Every Claude token of this agent is unusable right now"
+            + (f"; the first is back at {T.when(soon)}" if soon else "") + ". See: whatsclaw claude-token list")
+        return None
+    return {"CLAUDE_CODE_OAUTH_TOKEN": usable[label], "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}, label
+
+
+def _can_switch_accounts():
+    version = parse_version(version_of(command("claude")))
+    return version is None or version >= CLAUDE_SWITCH_MIN  # unknown: try the flag
+
+
 def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
               run=None, claude_projects=None):
     """Open session ``args.name`` of a claude-cli agent in Claude Code, here in the terminal. Needs a person."""
@@ -103,6 +146,11 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
     model = _model_flags(agent, cfg, store, name, getattr(args, "model", None), out)
     if model is None:
         return 1
+    hide_secrets(agent, env)  # keep this agent's own keys out of the program we start
+    signin = _sign_in(agent, home, env, getattr(args, "token", None), out)
+    if signin is None:
+        return 1
+    extra, label = signin
     work = os.path.join(data, "workspaces", safe_component(name))
     os.makedirs(work, exist_ok=True)
     lock = AgentLock(session_lock_path(work))
@@ -114,11 +162,14 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
         session_id = sess["id"] if sess else str(uuid.uuid4())
         cmd = [*command("claude")]
         cmd += ["--resume", session_id] if sess else ["--session-id", session_id, "--name", name]
+        if sess and label and _can_switch_accounts():
+            cmd += ["--allow-account-switch"]  # a session begun under another token or login still continues
         cmd += [*model, *MODES[mode]]
         # last: this flag takes a list, so nothing may follow it. The same rules the chat sessions run under.
         cmd += ["--disallowedTools", *claude_deny_rules(home)]
-        out(f"Opening @{name} (agent {agent.name}) in Claude Code. " + ("Resuming it." if sess else "A new session."))
-        code = (run or _run)(cmd, cwd=work, env=agent_env())
+        out(f"Opening @{name} (agent {agent.name}) in Claude Code. " + ("Resuming it. " if sess else "A new session. ")
+            + (f"Signed in with Claude token {label!r}." if label else "Using the Claude login on this computer."))
+        code = (run or _run)(cmd, cwd=work, env=agent_env(extra=extra, drop=T.DROP_FOR_TOKEN if label else ()))
         _remember(store, name, session_id, bool(sess), claude_projects or cs.projects_root(env), out)
     finally:
         lock.release()

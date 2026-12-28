@@ -158,6 +158,104 @@ class SaveAfterExitTests(Base):
             self.assertEqual(to_whatsapp(text), text)
 
 
+class TokenTests(Base):
+    CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\nclaude_tokens = ["env:WC_TOK_A", "env:WC_TOK_B"]\n'
+    SECRETS = {"WC_TOK_A": "tok-aaaa-secret-1111", "WC_TOK_B": "tok-bbbb-secret-2222"}
+
+    def setUp(self):
+        super().setUp()
+        self.environ = mock.patch.dict(os.environ, dict(self.SECRETS, ANTHROPIC_API_KEY="an-api-key-value"))
+        self.environ.start()
+        self.version = mock.patch("whatsclaw.start.version_of", lambda cmd: "2.1.358 (Claude Code)")
+        self.version.start()
+
+    def tearDown(self):
+        self.version.stop()
+        self.environ.stop()
+        super().tearDown()
+
+    def run_start(self, args=None):
+        return self.start(args, env=dict(self.SECRETS))
+
+    def pool(self):
+        from whatsclaw.runtime import make_token_pool
+        return make_token_pool(C.load_config(self.home, dict(self.SECRETS)).agent("work"), self.home, dict(self.SECRETS))
+
+    def label(self, which):
+        return [r["label"] for r in self.pool().snapshot()][which]
+
+    def test_the_first_usable_token_signs_claude_in(self):
+        self.assertEqual(self.run_start(), 0)
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_A"])
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"], "1")
+        self.assertIn(self.label(0), self.out[0])
+
+    def test_a_token_at_its_limit_is_skipped(self):
+        self.pool().mark_limited(self.label(0), 4_000_000_000)
+        self.run_start()
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_B"])
+
+    def test_token_picks_one_by_name(self):
+        self.run_start(Args(token=self.label(1)))
+        self.assertEqual(self.calls[0]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], self.SECRETS["WC_TOK_B"])
+
+    def test_a_named_token_that_is_limited_or_unknown_is_refused_with_a_reason(self):
+        self.pool().mark_limited(self.label(1), 4_000_000_000)
+        self.assertEqual(self.run_start(Args(token=self.label(1))), 1)
+        self.assertIn("usage limit", self.out[-1])
+        self.assertEqual(self.run_start(Args(token="nope")), 1)
+        self.assertIn("no token called", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_when_every_token_is_used_up_it_says_when_the_first_is_back(self):
+        for i in (0, 1):
+            self.pool().mark_limited(self.label(i), 4_000_000_000)
+        self.assertEqual(self.run_start(), 1)
+        self.assertIn("unusable right now", self.out[-1])
+        self.assertIn("claude-token list", self.out[-1])
+
+    def test_the_token_is_never_on_the_command_line_or_in_what_is_printed(self):
+        self.run_start()
+        for secret in self.SECRETS.values():
+            self.assertNotIn(secret, " ".join(self.calls[0]["cmd"]))
+            self.assertNotIn(secret, "\n".join(self.out))
+
+    def test_an_api_key_and_the_agents_own_token_variables_are_kept_out_of_the_program(self):
+        self.run_start()
+        env = self.calls[0]["env"]
+        for name in ("ANTHROPIC_API_KEY", "WC_TOK_A", "WC_TOK_B"):
+            self.assertNotIn(name, env)
+
+    def test_a_resumed_session_may_continue_under_another_token(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        self.run_start()
+        self.assertIn("--allow-account-switch", self.calls[0]["cmd"])
+
+    def test_an_old_claude_without_the_switch_flag_is_not_given_it(self):
+        self.store().put("work", "claude-cli", "11111111-1111-4111-8111-111111111111")
+        with mock.patch("whatsclaw.start.version_of", lambda cmd: "2.1.300 (Claude Code)"):
+            self.run_start()
+        self.assertNotIn("--allow-account-switch", self.calls[0]["cmd"])
+
+
+class LoginTests(Base):
+    def test_without_tokens_the_claude_login_on_the_computer_is_used(self):
+        self.start()
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", self.calls[0]["env"])
+        self.assertIn("Claude login on this computer", self.out[0])
+        self.assertNotIn("--allow-account-switch", self.calls[0]["cmd"])
+
+    def test_naming_a_token_the_agent_does_not_have_is_refused(self):
+        self.assertEqual(self.start(Args(token="x")), 1)
+        self.assertIn("claude-token add work", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_an_api_key_stays_when_no_token_is_used(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "an-api-key-value"}):
+            self.start()
+        self.assertIn("ANTHROPIC_API_KEY", self.calls[0]["env"])
+
+
 class RefusalTests(Base):
     def test_an_agent_or_a_pipe_cannot_start_it(self):
         self.assertEqual(self.start(env={"WHATSCLAW_AGENT": "1"}), 2)
