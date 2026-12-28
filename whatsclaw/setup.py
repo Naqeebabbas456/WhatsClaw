@@ -193,11 +193,9 @@ class Wizard:
         self.py, self.root, self.stdin, self.stdout, self.ancestors = py, root, stdin, stdout, ancestors
         self.winreg_module, self.is_root = winreg_module, is_root
         self.problems = []
-        self._log = None if self.dry or not home else os.path.join(home, "setup.log")
+        self._log_path = None if self.dry or not home else os.path.join(home, "setup.log")
+        self._log = None     # switched on in run(), once it is certain that a person is at the keyboard
         self._out = out
-        if self._log:
-            os.makedirs(home, exist_ok=True)
-            self.say(f"--- setup {datetime.datetime.now().isoformat(timespec='seconds')} on {self.platform} ---", show=False)
 
     # -- talking to the person ------------------------------------------------------------------------------
     def say(self, text="", show=True):
@@ -261,6 +259,10 @@ class Wizard:
             except guard.GuardError as e:
                 self.say(str(e))
                 return 2
+        if self._log_path:
+            os.makedirs(self.home, exist_ok=True)
+            self._log = self._log_path
+            self.say(f"--- setup {datetime.datetime.now().isoformat(timespec='seconds')} on {self.platform} ---", show=False)
         self.say(f"WhatsClaw setup ({self.platform})" + ("  [dry run: nothing will be changed]" if self.dry else ""))
         for line in format_report(list(self.items().values()), self.platform):
             self.say(line)

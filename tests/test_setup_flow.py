@@ -136,6 +136,7 @@ class HumanOnlyTests(Base):
         self.assertEqual(w.run(), 2)
         self.assertEqual(self.computer.calls, [])
         self.assertIn("can't be run by an agent", self.text())
+        self.assertFalse(os.path.exists(os.path.join(self.home, "setup.log")))   # a refused run leaves nothing behind
 
     def test_a_dry_run_needs_no_terminal_because_it_changes_nothing(self):
         w = self.wizard([], env={"WHATSCLAW_AGENT": "1"}, a=args(dry_run=True))
