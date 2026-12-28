@@ -52,6 +52,11 @@ $script:MinMajor = 3
 $script:MinMinor = 9
 $script:AssumeYes = [bool]$Yes
 $script:IsDryRun = [bool]$DryRun
+$script:IsMinimal = [bool]$Minimal
+$script:IsSkipAi = [bool]$SkipAi
+$script:IsPinClaude = [bool]$PinClaude
+$script:WantsHelp = [bool]$Help
+$script:PassOn = @()
 
 function Say([string]$Message) { Write-Host $Message }
 function Warn([string]$Message) { Write-Host "warning: $Message" -ForegroundColor Yellow }
@@ -64,6 +69,7 @@ function Show-Usage {
         '    powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun    show what it would do, change nothing',
         '    powershell -ExecutionPolicy Bypass -File .\install.ps1 -Yes       take the default answer to every yes/no question',
         '    options: -Minimal (skip extras)  -SkipAi (no Claude/Codex)  -PinClaude  -Help',
+        '    The Mac spellings work too: --dry-run  --yes  --minimal  --skip-ai  --pin-claude  --help',
         '',
         'What it does:',
         '  1. finds Python 3.9 or newer (offers to install it with winget)',
@@ -234,19 +240,40 @@ function Invoke-Setup([string]$Exe, [string[]]$Arguments, [string]$Root) {
     return [int]$r.ExitCode
 }
 
+function Read-SharedOptions {
+    # The same option spellings as install.sh and `whatsclaw setup` (--dry-run, --yes, ...) work here too, so one set
+    # of instructions fits every system. Anything not recognised is passed on to `whatsclaw setup` untouched.
+    $left = New-Object System.Collections.ArrayList
+    foreach ($r in @($Rest)) {
+        if (-not $r) { continue }
+        switch -Exact ($r.ToLowerInvariant()) {
+            '--dry-run' { $script:IsDryRun = $true }
+            '--yes' { $script:AssumeYes = $true }
+            '--minimal' { $script:IsMinimal = $true }
+            '--skip-ai' { $script:IsSkipAi = $true }
+            '--pin-claude' { $script:IsPinClaude = $true }
+            '--help' { $script:WantsHelp = $true }
+            default { [void]$left.Add($r) }
+        }
+    }
+    $script:PassOn = @($left)
+}
+
 function Get-SetupArguments {
+    Read-SharedOptions
     $list = New-Object System.Collections.ArrayList
     if ($script:IsDryRun) { [void]$list.Add('--dry-run') }
     if ($script:AssumeYes) { [void]$list.Add('--yes') }
-    if ($Minimal) { [void]$list.Add('--minimal') }
-    if ($SkipAi) { [void]$list.Add('--skip-ai') }
-    if ($PinClaude) { [void]$list.Add('--pin-claude') }
-    foreach ($r in @($Rest)) { if ($r) { [void]$list.Add($r) } }
+    if ($script:IsMinimal) { [void]$list.Add('--minimal') }
+    if ($script:IsSkipAi) { [void]$list.Add('--skip-ai') }
+    if ($script:IsPinClaude) { [void]$list.Add('--pin-claude') }
+    foreach ($r in @($script:PassOn)) { if ($r) { [void]$list.Add($r) } }
     return , @($list)
 }
 
 function Invoke-Main {
-    if ($Help) { Show-Usage; return 0 }
+    Read-SharedOptions
+    if ($script:WantsHelp) { Show-Usage; return 0 }
     $root = $PSScriptRoot
     if (-not (Test-Path (Join-Path $root 'pyproject.toml')) -or -not (Test-Path (Join-Path $root 'whatsclaw'))) {
         throw 'Run this from the WhatsClaw folder (the one with pyproject.toml).'

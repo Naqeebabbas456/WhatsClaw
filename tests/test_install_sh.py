@@ -44,6 +44,40 @@ class InstallShTests(unittest.TestCase):
         return subprocess.run([BASH, os.path.join(folder, "install.sh"), *args], capture_output=True, text=True,
                               env=full, cwd=self.dir, stdin=subprocess.DEVNULL, timeout=60)
 
+    def fake_windows_shell(self):
+        """A bin folder where `uname` says Git Bash and `powershell.exe` records how it was called."""
+        bin_dir = os.path.join(self.dir, "winbin")
+        os.makedirs(bin_dir)
+        record = os.path.join(self.dir, "called.txt")
+        for name, body in (("uname", 'echo "MINGW64_NT-10.0-22631"'),
+                           ("powershell.exe", f'printf "%s\\n" "$@" > "{record}"; exit 7')):
+            path = os.path.join(bin_dir, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(path, 0o755)
+        return bin_dir, record
+
+    def test_in_git_bash_on_windows_it_hands_over_to_the_windows_installer(self):
+        folder = self.fake_project()
+        shutil.copy(os.path.join(ROOT, "install.ps1"), folder)
+        bin_dir, record = self.fake_windows_shell()
+        r = self.run_script(folder, "--dry-run", "--yes", env={"PATH": bin_dir + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(r.returncode, 7, "the Windows installer's exit code must come back unchanged: " + r.stdout + r.stderr)
+        self.assertIn("handing over to the Windows installer", r.stdout)
+        with open(record) as f:
+            args = f.read().split()
+        self.assertEqual(args[:5], ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(folder, "install.ps1")])
+        self.assertEqual(args[5:], ["--dry-run", "--yes"])
+        self.assertNotIn(".venv", os.listdir(folder), "nothing of the Mac installer may run on Windows")
+
+    def test_on_a_mac_or_linux_it_does_not_hand_over(self):
+        folder = self.fake_project()
+        bin_dir, record = self.fake_windows_shell()
+        os.remove(os.path.join(bin_dir, "uname"))   # keep the real uname
+        r = self.run_script(folder, "--dry-run", env={"PATH": bin_dir + os.pathsep + os.environ["PATH"]})
+        self.assertNotIn("handing over", r.stdout)
+        self.assertFalse(os.path.exists(record), "powershell.exe must not be called outside Windows")
+
     # -- the file itself --------------------------------------------------------------------------------------
     def test_the_syntax_is_valid(self):
         r = subprocess.run([BASH, "-n", SCRIPT], capture_output=True, text=True)

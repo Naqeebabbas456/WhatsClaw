@@ -6,6 +6,8 @@
 #     bash install.sh --yes           take the default answer to every yes/no question
 #     bash install.sh --help
 #
+# On Windows use install.cmd instead. If you run this in Git Bash or similar on Windows, it hands over to install.ps1.
+#
 # What it does, in plain words:
 #   1. finds Python 3.9 or newer (offers to install it with Homebrew on a Mac)
 #   2. makes a private environment in .venv inside this folder and installs WhatsClaw into it
@@ -185,6 +187,17 @@ install_package() {
     rm -f "$log"
 }
 
+# Git Bash and friends on Windows: hand over to the Windows installer, so the same command works there too.
+forward_to_windows() {
+    local here="$1" ps="powershell.exe" script
+    shift
+    command -v powershell.exe > /dev/null 2>&1 || ps="${SYSTEMROOT:-C:\\Windows}/System32/WindowsPowerShell/v1.0/powershell.exe"
+    script="$here/install.ps1"
+    if command -v cygpath > /dev/null 2>&1; then script="$(cygpath -w "$script")"; fi
+    say "This is Windows, so I'm handing over to the Windows installer (install.ps1)."
+    "$ps" -NoProfile -ExecutionPolicy Bypass -File "$script" "$@"
+}
+
 main() {
     local passthrough=() arg here py
     for arg in "$@"; do
@@ -198,6 +211,9 @@ main() {
 
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     cd "$here"
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) forward_to_windows "$here" ${passthrough[@]+"${passthrough[@]}"}; return $? ;;
+    esac
     [ -f pyproject.toml ] && [ -d whatsclaw ] || die "Run this from the WhatsClaw folder (the one with pyproject.toml)."
     say "WhatsClaw installer ($(uname -s))"
     check_folder "$here"

@@ -142,6 +142,27 @@ class PowerShellTests(unittest.TestCase):
             dead = self.call(shell, "Invoke-Retry 2 { return $false }", env=env)
             self.assertEqual(dead.stdout.strip().splitlines()[-1], "False")
 
+    def test_the_mac_spellings_work_too(self):
+        for shell in self.each():
+            r = self.ps(shell, "-Command",
+                        f". '{SCRIPT}' --dry-run --yes --minimal --skip-ai --pin-claude '--extra'; "
+                        "(Get-SetupArguments) -join ' '; $script:IsDryRun")
+            lines = r.stdout.strip().splitlines()
+            self.assertEqual(lines[-2], "--dry-run --yes --minimal --skip-ai --pin-claude --extra", r.stdout + r.stderr)
+            self.assertEqual(lines[-1], "True")
+
+    def test_dash_dash_help_and_dash_dash_dry_run_behave_like_the_switches(self):
+        for shell in self.each():
+            folder = self.fake_project()
+            script = os.path.join(folder, "install.ps1")
+            helped = self.ps(shell, "-File", script, "--help")
+            self.assertEqual(helped.returncode, 0, helped.stderr)
+            self.assertIn("WhatsClaw installer for Windows", helped.stdout)
+            dry = self.ps(shell, "-File", script, "--dry-run", env={"WHATSCLAW_PYTHON": sys.executable})
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn("[dry run]", dry.stdout)
+            self.assertNotIn(".venv", os.listdir(folder))
+
     def test_setup_arguments_are_built_from_the_switches_and_the_rest(self):
         for shell in self.each():
             r = self.ps(shell, "-Command",
