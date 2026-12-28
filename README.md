@@ -51,34 +51,43 @@ Agent:  [@cv]
 
 ## Quick start
 
-You need **Python 3.9+**, WhatsApp with the Agents feature, and one AI to talk to (for example
-[Claude Code](https://code.claude.com), signed in; built and tested with Claude Code 2.1.353, see
+You need WhatsApp with the Agents feature. The installer does the rest: it finds or installs Python, installs
+WhatsClaw, installs Claude Code or Codex if you have neither, adds your agent and checks it works. It shows everything
+first and asks before it installs anything. WhatsClaw was built and tested with Claude Code 2.1.353 (see
 [pinning the version](docs/installation.md#pinning-the-claude-code-version)). Full details: [Installation](docs/installation.md).
 
 **1. Create an agent in WhatsApp** (Settings > Agents). Open its chat, then **Chat info > API key**, and copy the key.
 Treat it like a password.
 
-**2. Install WhatsClaw:**
+**2. Run the installer.** On a Mac, in Terminal:
 
 ```
 git clone https://github.com/Naqeebabbas456/WhatsClaw.git
 cd WhatsClaw
-python3 -m venv .venv
-source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -e ".[voice]"
+bash install.sh
 ```
 
-**3. Sign in to your AI.** For Claude, run `claude` once and log in. (For Codex: `codex login`.)
-
-**4. Add your agent and start it:**
+On Windows, in PowerShell:
 
 ```
-whatsclaw add                  # asks for a name, the AI and the key (hidden), and tests the key
-whatsclaw doctor --online      # checks everything and tells you what to fix
-whatsclaw run                  # starts it; leave this window open
+git clone https://github.com/Naqeebabbas456/WhatsClaw.git
+cd WhatsClaw
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-**5. Say hello in WhatsApp**, in your agent's chat:
+When it asks, paste the agent's key. It is typed hidden, and WhatsClaw tests it with WhatsApp before saving. If it asks
+you to sign in to Claude or Codex, do that in the browser it opens. It is safe to run again: it only does what is still
+missing. To look first, add `--dry-run` (Windows: `-DryRun`). No git? Download the ZIP from GitHub, unzip it, and run the
+same script inside the folder. Prefer to do it by hand (install with pip, then run `whatsclaw add` to add the agent)? See
+[Installation](docs/installation.md#by-hand).
+
+**3. Start it** (the installer's last message gives the exact command):
+
+```
+whatsclaw run                  # leave this window open
+```
+
+**4. Say hello in WhatsApp**, in your agent's chat:
 
 ```
 @work remember the code is BLUE-7
@@ -100,6 +109,7 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 | `+default`, `+plan`, `+auto`, `+chat` | Lets the agent run commands (asking you first), plan, work on its own, or just talk. |
 | `yes` / `no` / `always` | Answers the agent when it asks permission. |
 | `!resume`, `!resume 2`, `!resume ID` | List your sessions, switch to one, or carry on a Claude session from your terminal (`whatsclaw allow-resume` first). |
+| `whatsclaw setup` | (At your terminal.) Checks what is installed, installs what is missing after asking, adds your agent and tests it. `--check` only looks. |
 | `whatsclaw start work` | (At your terminal, any OS.) Opens the session `@work` in Claude Code on your computer; the chat carries on from it. |
 | `!sessions`, `!forget work`, `!delete work` | List your sessions, stop resuming one, or delete one for good (asks first). |
 | `!stop` | Cancels the running task. |

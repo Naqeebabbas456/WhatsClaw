@@ -22,8 +22,30 @@ Work through these in order:
 
 ## `claude` is not found, or not signed in
 
-Install [Claude Code](https://code.claude.com) and run `claude` once to sign in. `whatsclaw doctor` shows whether it
-finds the program. If you installed it somewhere unusual, put it on your `PATH`.
+Run `whatsclaw setup`: it installs [Claude Code](https://code.claude.com) if it is missing, puts its folder on your `PATH`
+and tells you how to sign in. Or install it yourself and run `claude` once to sign in. `whatsclaw doctor` shows whether
+it finds the program. If you installed it somewhere unusual, put it on your `PATH`.
+
+## Install and setup problems
+
+`whatsclaw setup --check` shows what is installed and what is missing. Most of these are fixed by running the installer or
+`whatsclaw setup` again, which only does what is still missing.
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `The term 'claude' is not recognized` (PowerShell) | Claude Code is not installed, or its folder (`%USERPROFILE%\.local\bin`) is not on your PATH | Run `whatsclaw setup`. It installs it and adds the folder to PATH. Then open a new PowerShell window |
+| `whatsclaw` is not recognized right after installing | PATH changes only reach windows opened afterwards | Open a new window, or use the full path the installer printed at the end |
+| `environment variable WHATSCLAW_NAME_TOKEN is not set` | The key was saved as an environment variable (`env`), which you never set | `whatsclaw remove NAME --yes`, then `whatsclaw setup`. It saves the key in a file |
+| The Claude token disappeared after re-adding an agent | Removing an agent also drops its token list | Add it again: `whatsclaw claude-token add NAME` (setup offers it) |
+| `Activate.ps1 cannot be loaded because running scripts is disabled` | PowerShell's execution policy blocks the activate script | You do not need it. After setup, run `whatsclaw` in a new window, or call `.venv\Scripts\whatsclaw.exe` by path |
+| `python` is not recognized, or opens the Microsoft Store | Python is not installed (the Store shortcut is not Python) | Run the installer: it offers Python 3.12 through winget. Or install it from python.org and tick "Add python.exe to PATH" |
+| `LibreOffice not found`, `OCR not available` | The optional extras are not installed | `whatsclaw setup` offers them, or run `whatsclaw deps --install` |
+| `built and tested with Claude Code 2.1.353; this is 2.1.358` | Claude Code updates itself | Harmless. Newer versions usually work. See [pinning the version](installation.md#pinning-the-claude-code-version) if replies break |
+| `Operation not permitted` in Downloads or Desktop | macOS protects those folders | Move the WhatsClaw folder to your home folder, see [below](#macos-says-operation-not-permitted) |
+| Files locked or odd errors inside OneDrive, Desktop or iCloud | Cloud sync holds files open | Move the folder out, for example to `C:\Users\you\WhatsClaw` |
+| A long urllib3 / LibreSSL warning on every command | Apple's own Python was built with LibreSSL | Hidden since this version: `git pull`, then run the command again |
+| pip cannot download packages | No internet, a proxy or a firewall | Check the connection and run the installer again. To see pip's own message: `.venv\Scripts\python -m pip install -e .` (Mac: `.venv/bin/python`) |
+| `This command needs a real terminal` | `whatsclaw setup` was started with no keyboard attached (a pipe, a script, an agent) | Run it yourself in a terminal window |
 
 ## "Every Claude token for this agent is at its usage limit"
 
@@ -109,8 +131,10 @@ A MacBook sleeps when the lid closes, and WhatsClaw stops with it. Keep the lid 
 
 ## Windows
 
-Windows is the least tested. CI runs the tests there, but nobody has run WhatsClaw against WhatsApp on Windows yet. If
-something fails, [open an issue](https://github.com/Naqeebabbas456/WhatsClaw/issues) with the error text (not your key).
+Windows is the least tested. CI runs the whole test suite there, under Windows PowerShell 5.1 and PowerShell 7, and
+`whatsclaw doctor --online` has passed on a real Windows 11 computer with WhatsApp. Everyday chatting has had far less use
+there than on a Mac. See [Install and setup problems](#install-and-setup-problems) above. If something fails,
+[open an issue](https://github.com/Naqeebabbas456/WhatsClaw/issues) with the error text (not your key).
 
 ## I deleted a session but the messages are still in my chat
 

@@ -24,6 +24,63 @@ WhatsApp allows 5 agents per account. WhatsClaw can run about 10 at once, for pe
 
 ## 2. Install WhatsClaw
 
+### The easy way: the installer
+
+macOS (Terminal) and most Linux:
+
+```
+git clone https://github.com/Naqeebabbas456/WhatsClaw.git
+cd WhatsClaw
+bash install.sh
+```
+
+Windows 10 and 11 (PowerShell):
+
+```
+git clone https://github.com/Naqeebabbas456/WhatsClaw.git
+cd WhatsClaw
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+The `-ExecutionPolicy Bypass` applies to that one run only. Nothing about your PowerShell settings is changed, and the
+script never needs `Activate.ps1`.
+
+The script finds Python 3.9 or newer (offering Homebrew's Python on a Mac, or winget's on Windows, if there is none),
+makes a private environment in `.venv`, installs WhatsClaw into it, then runs `whatsclaw setup`. Setup:
+
+1. Makes `whatsclaw` work in every window (a small launcher, and `~/.local/bin` on your PATH).
+2. Looks for Claude Code and Codex. If you have neither it asks which one you want and installs it with the maker's own
+   installer, then tells you how to sign in.
+3. Offers LibreOffice, Tesseract, Poppler and voice notes, in one question.
+4. Adds your WhatsApp agent. The key is typed hidden, saved in a file, and tested with WhatsApp (three tries).
+5. Offers a Claude token, then runs `whatsclaw doctor --online` and prints what is ready and what is not.
+
+Everything it installs is shown first and needs your yes. It is safe to run again, because it only does what is still
+missing. You can also run just the check, or just the setup, any time:
+
+| Command | What it does |
+|---|---|
+| `whatsclaw setup --check` | Shows what is installed and what is missing, with the fix for each. Changes nothing. |
+| `whatsclaw setup --dry-run` | Shows every step it would take, and changes nothing. |
+| `whatsclaw setup --yes` | Takes the default answer to every yes/no question (the key is still asked for). |
+| `whatsclaw setup --minimal` | Skips the optional extras. |
+| `whatsclaw setup --skip-ai` | Does not install Claude Code or Codex. |
+| `whatsclaw setup --pin-claude` | Installs the Claude Code version WhatsClaw was tested with. |
+
+`install.sh` and `install.ps1` pass these on (on Windows the first four are written `-DryRun`, `-Yes`, `-Minimal`,
+`-SkipAi`). Set `WHATSCLAW_PYTHON` to the Python you want them to use.
+
+What it downloads: Claude Code's installer from `claude.ai` (downloaded, saved, then run; never piped into a shell),
+and, only if you say yes, Homebrew's installer on a Mac or Python through winget on Windows. Everything else comes from
+your package manager. It never uses `sudo` itself, never asks for administrator rights itself, and writes your keys only
+to `~/.whatsclaw/keys/`. A record of each run, with no keys, goes to `~/.whatsclaw/setup.log`. Read the scripts first if
+you like: they are `install.sh` and `install.ps1` in the repository.
+
+Folders to avoid: Downloads, Desktop, iCloud and OneDrive. macOS blocks some access there ("Operation not permitted") and
+cloud sync can lock files, so the installer warns and suggests your home folder (`~/WhatsClaw`, or `C:\Users\you\WhatsClaw`).
+
+### By hand
+
 ```
 git clone https://github.com/Naqeebabbas456/WhatsClaw.git
 cd WhatsClaw
