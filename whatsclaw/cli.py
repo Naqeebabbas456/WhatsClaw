@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, deps, manage
+from . import __version__, deps, manage, start
 from .backends import available
 from .commands import backends_help, chat_help, files_help, modes_help
 from .config import ConfigError, config_path, home_dir, load_config
@@ -61,7 +61,8 @@ def epilog(home):
         "Files (whatsclaw help files for the full list):\n  Send PDF, Word, Excel, PowerPoint, images, voice notes and more;\n"
         "  ask for changes and the edited file comes back to you in WhatsApp.",
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
-        "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume",
+        "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume\n"
+        "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)",
         chat_section(),
         _config_hint(home),
     ])
@@ -225,6 +226,23 @@ def build_parser(home=None):
     tok.add_argument("--env", metavar="NAME", help="add: use this environment variable instead of pasting the token")
     tok.add_argument("--yes", action="store_true", help="remove: don't ask first")
     tok.set_defaults(func=lambda args, home: manage.cmd_claude_token(args, home))
+
+    st = sub.add_parser("start", formatter_class=raw,
+                        help="open a session in Claude Code here in the terminal (the chat can carry on from it)",
+                        description="Open the session @NAME of a claude-cli agent in Claude Code, in this terminal. It is the same\n"
+                                    "session the chat uses, so what you type here and what you send from WhatsApp continue one\n"
+                                    "conversation. A new name starts a new session, saved once something was said. It signs in with the\n"
+                                    "agent's Claude token (the first one not at its limit) or, without tokens, the Claude login on this\n"
+                                    "computer. While it is open the chat answers that session with 'open in a terminal'. You must run\n"
+                                    "it yourself in a terminal; an agent cannot.",
+                        epilog="Examples:\n  whatsclaw start work\n  whatsclaw start work --mode plan\n"
+                               "  whatsclaw start work --token work-claude-2.token\n  whatsclaw start work --agent sales --model opus")
+    st.add_argument("name", metavar="NAME", help="the session name (letters, digits, - and _), as in @NAME in the chat")
+    st.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
+    st.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")
+    st.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
+    st.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
+    st.set_defaults(func=lambda args, home: start.cmd_start(args, home))
 
     hlp = sub.add_parser("help", help="show this help, or just one part: chat, agents, modes or files")
     hlp.add_argument("topic", nargs="?", choices=TOPICS, help="chat: WhatsApp commands. agents: agent types. modes: permission modes. files: supported files")

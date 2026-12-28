@@ -351,6 +351,10 @@ class GuardTests(unittest.TestCase):
                     "grep -r password /Users/me/.claude/projects/", "echo '' # allow_resume", "cat settings.json | grep resume_auth"):
             self.assertEqual(self.verdict("Bash", command=cmd), "deny", cmd)
 
+    def test_the_start_command_cannot_be_run_by_an_agent(self):
+        for cmd in ("whatsclaw start work", ".venv/bin/whatsclaw start work --mode plan", "python3 -m whatsclaw start work"):
+            self.assertEqual(self.verdict("Bash", command=cmd), "deny", cmd)
+
     def test_file_tools_are_denied_for_claudes_session_folder(self):
         for tool in ("Read", "Edit", "Write"):
             self.assertEqual(self.verdict(tool, file_path=os.path.expanduser("~/.claude/projects/-x/y.jsonl")), "deny", tool)

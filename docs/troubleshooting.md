@@ -70,6 +70,13 @@ This also affects `!send` for files in those folders.
 - "I couldn't hear any speech" means the note was silent or too noisy. For more accuracy set `stt_model = "small"` under `[defaults]`.
 - Voice notes are turned off if `stt = false`.
 
+## `whatsclaw start` says the session is busy, or WhatsApp says it is "open in a terminal"
+
+A session can be used by one program at a time. While `whatsclaw start NAME` has `@NAME` open, a WhatsApp message to it gets
+that reply; close Claude Code (Ctrl+D or `/exit`) and send it again. If `start` itself says busy, the bridge is answering a
+message in that session or another terminal has it open; wait a moment and try again. The lock goes away by itself if a
+program dies.
+
 ## A scanned PDF can't be read
 
 The PDF is a picture of text. Install the OCR programs with `whatsclaw deps --install` (Tesseract and Poppler). For
