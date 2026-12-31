@@ -254,9 +254,11 @@ def build_parser(home=None):
                                     "computer. While it is open the chat answers that session with 'open in a terminal'. You must run\n"
                                     "it yourself in a terminal; an agent cannot.",
                         epilog="Examples:\n  whatsclaw start work\n  whatsclaw start work --mode plan\n"
-                               "  whatsclaw start work --token work-claude-2.token\n  whatsclaw start work --agent sales --model opus")
-    st.add_argument("name", metavar="NAME", nargs="?",
-                    help="the session name (letters, digits, - and _), as in @NAME in the chat; leave it out to pick from a list")
+                               "  whatsclaw start work --token work-claude-2.token\n  whatsclaw start work --agent sales --model opus\n"
+                               "  whatsclaw start\n  whatsclaw start work cv notes")
+    st.add_argument("names", metavar="NAME", nargs="*",
+                    help="the session name (letters, digits, - and _), as in @NAME in the chat; leave it out to pick from a list, "
+                         "or give several to open each in its own tab or window")
     st.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
     st.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")
     st.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
@@ -270,8 +272,11 @@ def build_parser(home=None):
                                     "exists with whatsclaw list. With --id it first links a Claude conversation that has no name yet, for\n"
                                     "example after a window crashed, to NAME. You must run it yourself in a terminal; an agent cannot.",
                         epilog="Examples:\n  whatsclaw resume work\n  whatsclaw resume work --mode plan\n"
-                               "  whatsclaw resume work --id 3f2a91c4\n  whatsclaw resume work --agent sales --model opus")
-    rs.add_argument("name", metavar="NAME", nargs="?", help="the session name, as in @NAME in the chat; leave it out to pick from a list")
+                               "  whatsclaw resume work --id 3f2a91c4\n  whatsclaw resume work --agent sales --model opus\n"
+                               "  whatsclaw resume\n  whatsclaw resume work cv notes")
+    rs.add_argument("names", metavar="NAME", nargs="*",
+                    help="the session name, as in @NAME in the chat; leave it out to pick from a list, "
+                         "or give several to open each in its own tab or window")
     rs.add_argument("--id", metavar="ID", help="first link the Claude conversation with this id (8+ characters) to NAME")
     rs.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
     rs.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")

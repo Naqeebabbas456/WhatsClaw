@@ -488,6 +488,109 @@ class PickerTests(Base):
         self.assertEqual(self.asked, [])
 
 
+class SeveralNamesTests(Base):
+    """whatsclaw start a b c: each in its own tab, every name checked first, nothing half-opened."""
+    A, B = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+    def setUp(self):
+        super().setUp()
+        self.opened = []
+        self.patch = mock.patch("whatsclaw.start.tabs.open_many", self.fake_open)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        super().tearDown()
+
+    def fake_open(self, names, verb, options, home, out, env=None, **kw):
+        self.opened.append({"names": list(names), "verb": verb, "options": options, "home": home})
+        return 0
+
+    def names(self, *names, **kw):
+        a = Args(name=None, **kw)
+        a.names = list(names)
+        return a
+
+    def test_start_hands_every_name_to_the_tabs_and_does_not_open_claude_itself(self):
+        self.assertEqual(self.start(self.names("a", "b", "c")), 0)
+        self.assertEqual(self.opened[0]["names"], ["a", "b", "c"])
+        self.assertEqual(self.opened[0]["verb"], "start")
+        self.assertEqual(self.calls, [])
+
+    def test_the_options_and_the_agent_go_to_every_tab_and_nothing_secret_does(self):
+        self.start(self.names("a", "b", model="opus", mode="plan", token="t.token"))
+        self.assertEqual(self.opened[0]["options"], [("--agent", "work"), ("--token", "t.token"),
+                                                     ("--model", "opus"), ("--mode", "plan")])
+
+    def test_names_are_cleaned_and_each_one_counts_once(self):
+        self.start(self.names("@A", "a", "B"))
+        self.assertEqual(self.opened[0]["names"], ["a", "b"])
+
+    def test_a_single_name_still_opens_directly(self):
+        self.start(self.names("only"))
+        self.assertEqual(self.opened, [])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_resume_of_several_needs_every_one_to_exist_and_opens_none_otherwise(self):
+        self.store().put("a", "claude-cli", self.A)
+        self.assertEqual(self.start(self.names("a", "ghost", "ghost2"), fn=S.cmd_resume), 1)
+        self.assertIn("no session called @ghost", self.out[-1])
+        self.assertIn("@ghost2", self.out[-1])
+        self.assertIn("Nothing was opened", self.out[-1])
+        self.assertEqual(self.opened, [])
+
+    def test_resume_of_several_existing_ones_works(self):
+        self.store().put("a", "claude-cli", self.A)
+        self.store().put("b", "claude-cli", self.B)
+        self.assertEqual(self.start(self.names("a", "b"), fn=S.cmd_resume), 0)
+        self.assertEqual((self.opened[0]["verb"], self.opened[0]["names"]), ("resume", ["a", "b"]))
+
+    def test_a_busy_session_stops_the_whole_set(self):
+        self.store().put("a", "claude-cli", self.A)
+        lock = AgentLock(session_lock_path(os.path.join(self.agent_dir(), "workspaces", "a")))
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.assertEqual(self.start(self.names("a", "b")), 1)
+        self.assertIn("@a is open in a terminal", self.out[-1])
+        self.assertEqual(self.opened, [])
+
+    def test_a_session_of_another_backend_stops_the_set(self):
+        self.store().put("a", "codex-cli", "abc")
+        self.assertEqual(self.start(self.names("a", "b")), 1)
+        self.assertIn("codex-cli", self.out[-1])
+        self.assertEqual(self.opened, [])
+
+    def test_id_needs_a_single_name(self):
+        self.assertEqual(self.start(self.names("a", "b", id="deadbeef"), fn=S.cmd_resume), 1)
+        self.assertIn("single name", self.out[-1])
+        self.assertEqual(self.opened, [])
+
+    def test_a_model_that_is_not_claude_is_refused_before_anything_opens(self):
+        self.assertEqual(self.start(self.names("a", "b", model="gpt-9")), 1)
+        self.assertIn("not a Claude model", self.out[-1])
+        self.assertEqual(self.opened, [])
+
+    def test_the_parent_creates_nothing_for_names_the_tabs_will_start(self):
+        self.start(self.names("a", "b"))
+        self.assertEqual(self.store().names(), [])
+        self.assertEqual(self.store().pending_names(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.agent_dir(), "workspaces", "a")))
+
+    def test_a_bad_name_among_several_is_refused(self):
+        self.assertEqual(self.start(self.names("a", "b c")), 1)
+        self.assertEqual(self.opened, [])
+
+    def test_the_home_is_passed_on_only_when_it_was_set_by_hand(self):
+        self.start(self.names("a", "b"))
+        self.assertEqual(self.opened[0]["home"], "")
+        self.start(self.names("a", "b"), env={"WHATSCLAW_HOME": self.home})
+        self.assertEqual(self.opened[1]["home"], self.home)
+
+    def test_it_still_needs_a_person(self):
+        self.assertEqual(self.start(self.names("a", "b"), env={"WHATSCLAW_AGENT": "1"}), 2)
+        self.assertEqual(self.opened, [])
+
+
 class TokenTests(Base):
     CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\nclaude_tokens = ["env:WC_TOK_A", "env:WC_TOK_B"]\n'
     SECRETS = {"WC_TOK_A": "tok-aaaa-secret-1111", "WC_TOK_B": "tok-bbbb-secret-2222"}
@@ -657,8 +760,8 @@ class CommandLineTests(unittest.TestCase):
 
     def test_every_option_is_read(self):
         args = self.parse("work", "--agent", "sales", "--token", "t.token", "--model", "opus", "--mode", "plan")
-        self.assertEqual((args.name, args.agent, args.token, args.model, args.mode),
-                         ("work", "sales", "t.token", "opus", "plan"))
+        self.assertEqual((args.names, args.agent, args.token, args.model, args.mode),
+                         (["work"], "sales", "t.token", "opus", "plan"))
 
     def test_only_the_name_is_needed(self):
         args = self.parse("work")
@@ -671,7 +774,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertNotIn("bypassPermissions", S.MODES.values())
 
     def test_the_name_is_optional_and_means_pick_from_a_list(self):
-        self.assertIsNone(self.parse().name)
+        self.assertEqual(self.parse().names, [])
+
+    def test_several_names_are_read_in_order(self):
+        self.assertEqual(self.parse("a", "b", "c", "--mode", "plan").names, ["a", "b", "c"])
 
 
 class ResumeCommandLineTests(unittest.TestCase):
@@ -681,8 +787,8 @@ class ResumeCommandLineTests(unittest.TestCase):
 
     def test_every_option_is_read_and_it_runs_the_resume_command(self):
         args = self.parse("work", "--id", "3f2a91c4", "--agent", "sales", "--token", "t", "--model", "opus", "--mode", "edits")
-        self.assertEqual((args.name, args.id, args.agent, args.token, args.model, args.mode),
-                         ("work", "3f2a91c4", "sales", "t", "opus", "edits"))
+        self.assertEqual((args.names, args.id, args.agent, args.token, args.model, args.mode),
+                         (["work"], "3f2a91c4", "sales", "t", "opus", "edits"))
         self.assertIn("cmd_resume", args.func.__code__.co_names)
 
     def test_a_danger_mode_does_not_exist_here_either(self):
@@ -690,7 +796,10 @@ class ResumeCommandLineTests(unittest.TestCase):
             self.parse("work", "--mode", "danger")
 
     def test_the_name_is_optional_and_means_pick_from_a_list(self):
-        self.assertIsNone(self.parse().name)
+        self.assertEqual(self.parse().names, [])
+
+    def test_several_names_are_read_in_order(self):
+        self.assertEqual(self.parse("a", "b").names, ["a", "b"])
 
 
 class CtrlCTests(unittest.TestCase):

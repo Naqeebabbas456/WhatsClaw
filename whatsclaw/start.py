@@ -15,6 +15,7 @@ from . import config as C
 from . import guard
 from . import hub
 from . import models as M
+from . import tabs
 from .approvals import claude_deny_rules
 from .backends.claude_cli import CLAUDE_SWITCH_MIN, parse_version
 from .compat import agent_env, command, find_binary, safe_component, version_of
@@ -121,10 +122,11 @@ def _open(args, home, create, out=print, env=os.environ, stdin=None, stdout=None
     except guard.GuardError as e:
         out(str(e))
         return 2
-    name = (getattr(args, "name", "") or "").strip().lstrip("@").lower()
-    if name and not SESSION_NAME_RE.match(name):
+    names = _names(args)
+    if any(not SESSION_NAME_RE.match(n) for n in names):
         out("Give a session name of letters, digits, - and _ (up to 30), for example: whatsclaw start work")
         return 1
+    name = names[0] if len(names) == 1 else ""
     mode = getattr(args, "mode", None) or "default"
     if mode not in MODES:
         out(f"I don't know the mode {mode!r}. Choose one of: {', '.join(MODES)}")
@@ -138,6 +140,8 @@ def _open(args, home, create, out=print, env=os.environ, stdin=None, stdout=None
         return 1
     data = C.agent_dir(home, agent.name)
     store = SessionStore(os.path.join(data, "sessions.json"))
+    if len(names) > 1:
+        return _open_many(args, names, agent, store, data, create, home, env, out)
     if not name:
         name = _choose(cfg, home, env, agent, create, ask, out, claude_projects)
         if not name:
@@ -207,6 +211,51 @@ def cmd_start(args, home, **kw):
 def cmd_resume(args, home, **kw):
     """whatsclaw resume NAME: carry on with a session that already exists (never creates one)."""
     return _open(args, home, False, **kw)
+
+
+def _names(args):
+    """The session names asked for, without @, in small letters, each once, in the order given. `args.names` is what
+    the command line gives; `args.name` is the single name (other callers)."""
+    raw = getattr(args, "names", None)
+    if raw is None:
+        raw = [getattr(args, "name", None)]
+    names = []
+    for n in raw:
+        n = (n or "").strip().lstrip("@").lower()
+        if n and n not in names:
+            names.append(n)
+    return names
+
+
+def _open_many(args, names, agent, store, data, create, home, env, out):
+    """Several names: look at all of them first, and open each in its own tab or window only if every one can be
+    opened, so a typo never leaves half of them open. Each tab runs the ordinary single-name command."""
+    if getattr(args, "id", None):
+        out("--id links one conversation to one name, so give it a single name.")
+        return 1
+    if getattr(args, "model", None):
+        _, problem = M.check_terminal(BACKEND, args.model)
+        if problem:
+            out(problem)
+            return 1
+    problems = []
+    for n in names:
+        sess = store.get(n)
+        if sess and sess["backend"] != BACKEND:
+            problems.append(f"@{n} was made with the {sess['backend']} backend, so Claude Code can't open it")
+        elif not create and not sess and not store.pending(n):
+            problems.append(f"there is no session called @{n}")
+        else:
+            state = hub.state_of(data, n)
+            if state != hub.IDLE:
+                problems.append(f"@{n} is {state} right now")
+    if problems:
+        out("Nothing was opened: " + "; ".join(problems) + ". See the sessions with: whatsclaw list")
+        return 1
+    options = [("--agent", agent.name), ("--token", getattr(args, "token", None)),
+               ("--model", getattr(args, "model", None)), ("--mode", getattr(args, "mode", None))]
+    return tabs.open_many(names, "start" if create else "resume", options, home if env.get("WHATSCLAW_HOME") else "", out,
+                          env=env)
 
 
 def _choose(cfg, home, env, agent, create, ask, out, claude_projects=None, now=None):
