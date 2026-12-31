@@ -6,12 +6,14 @@ continue one conversation. Claude Code runs as an ordinary child program; nothin
 import os
 import re
 import subprocess
+import time
 import uuid
 
 from . import claude_sessions as cs
 from . import claude_tokens as T
 from . import config as C
 from . import guard
+from . import hub
 from . import models as M
 from .approvals import claude_deny_rules
 from .backends.claude_cli import CLAUDE_SWITCH_MIN, parse_version
@@ -110,16 +112,17 @@ def _can_switch_accounts():
 
 
 def _open(args, home, create, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
-          run=None, claude_projects=None):
+          run=None, claude_projects=None, ask=input):
     """Open session ``args.name`` of a claude-cli agent in Claude Code, here in the terminal. Needs a person.
-    `create`: a name that does not exist yet starts a new session (start); without it that is an error (resume)."""
+    `create`: a name that does not exist yet starts a new session (start); without it that is an error (resume).
+    With no name, the person picks from a numbered list (`ask` reads the answer)."""
     try:
         guard.require_human(env, stdin, stdout, ancestors)
     except guard.GuardError as e:
         out(str(e))
         return 2
     name = (getattr(args, "name", "") or "").strip().lstrip("@").lower()
-    if not SESSION_NAME_RE.match(name):
+    if name and not SESSION_NAME_RE.match(name):
         out("Give a session name of letters, digits, - and _ (up to 30), for example: whatsclaw start work")
         return 1
     mode = getattr(args, "mode", None) or "default"
@@ -135,6 +138,10 @@ def _open(args, home, create, out=print, env=os.environ, stdin=None, stdout=None
         return 1
     data = C.agent_dir(home, agent.name)
     store = SessionStore(os.path.join(data, "sessions.json"))
+    if not name:
+        name = _choose(cfg, home, env, agent, create, ask, out, claude_projects)
+        if not name:
+            return 1
     sess = store.get(name)
     adopt = (getattr(args, "id", None) or "").strip().lower()
     if not create and not sess and not adopt and not store.pending(name):
@@ -200,6 +207,49 @@ def cmd_start(args, home, **kw):
 def cmd_resume(args, home, **kw):
     """whatsclaw resume NAME: carry on with a session that already exists (never creates one)."""
     return _open(args, home, False, **kw)
+
+
+def _choose(cfg, home, env, agent, create, ask, out, claude_projects=None, now=None):
+    """A numbered list of this agent's sessions to pick from, or (for start) a new name. The chosen name, or None
+    after saying why nothing was opened. A name typed instead of a number works too."""
+    rows = hub.session_rows(cfg, home, env, agent.name, claude_projects)
+    existing = {r.name for r in rows}
+    if rows:
+        out(f"Sessions of agent {agent.name}:\n")
+        lines = hub.table(rows, time.time() if now is None else now)
+        out("     " + lines[0])
+        for number, line in enumerate(lines[1:], 1):
+            out(f"{number:>3}. {line}")
+        out("")
+    elif not create:
+        out(f"Agent {agent.name} has no sessions yet. Start one with: whatsclaw start NAME")
+        return None
+    else:
+        out(f"Agent {agent.name} has no sessions yet.")
+    prompt = ("Number or name to open" + (", or a new name to start one" if create else "")
+              + " (Enter to cancel): ")
+    for _ in range(3):
+        try:
+            answer = ask(prompt).strip().lstrip("@").lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if not answer:
+            out("Nothing was opened.")
+            return None
+        if answer.isdigit():
+            if 1 <= int(answer) <= len(rows):
+                return rows[int(answer) - 1].name
+            out(f"There is no number {answer}: choose 1 to {len(rows)}.")
+        elif answer in existing:
+            return answer
+        elif not SESSION_NAME_RE.match(answer):
+            out("A session name is letters, digits, - and _ (up to 30).")
+        elif create:
+            return answer
+        else:
+            out(f"There is no session called @{answer}. Pick a number or a name from the list.")
+    out("Nothing was opened.")
+    return None
 
 
 def _unknown(store, name):

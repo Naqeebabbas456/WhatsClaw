@@ -29,6 +29,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.home, "config.toml"), "w", encoding="utf-8") as f:
             f.write(self.CONFIG)
         self.out, self.calls = [], []
+        self.answers, self.asked = [], []
         self.projects = os.path.join(self.home, "claude-projects")
         self.which = mock.patch("whatsclaw.start.find_binary", lambda b: "/usr/bin/claude")
         self.which.start()
@@ -46,6 +47,13 @@ class Base(unittest.TestCase):
     def store(self, name="work"):
         return SessionStore(os.path.join(self.agent_dir(name), "sessions.json"))
 
+    def ask(self, prompt):
+        """What the person types at the picker: the next of self.answers, or the end of input."""
+        self.asked.append(prompt)
+        if not self.answers:
+            raise EOFError
+        return self.answers.pop(0)
+
     def start(self, args=None, env=None, code=0, writes=False, fn=None):
         """`writes`: Claude Code leaves a conversation file behind, as it does when something was said."""
         def fake_run(cmd, cwd, env):
@@ -60,7 +68,7 @@ class Base(unittest.TestCase):
 
         return (fn or S.cmd_start)(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
                                    stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run,
-                                   claude_projects=self.projects)
+                                   claude_projects=self.projects, ask=self.ask)
 
     def resume(self, args=None, **kw):
         return self.start(args, fn=S.cmd_resume, **kw)
@@ -368,6 +376,118 @@ class ResumeTests(Base):
         self.assertEqual(S._encode_folder("C:\\Users\\ua97r\\.whatsclaw"), "C--Users-ua97r--whatsclaw")
 
 
+class PickerTests(Base):
+    """whatsclaw start / resume with no name: pick from a numbered list."""
+    A, B = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+    def setUp(self):
+        super().setUp()
+        store = self.store()
+        store.clock = lambda: 1000
+        store.put("older", "claude-cli", self.A)
+        store.clock = lambda: 2000
+        store.put("newer", "claude-cli", self.B)
+
+    def text(self):
+        return "\n".join(self.out)
+
+    def test_the_list_is_numbered_newest_first_and_a_number_opens_that_session(self):
+        self.answers = ["2"]
+        self.assertEqual(self.start(Args(name=None)), 0)
+        text = self.text()
+        self.assertLess(text.index("1. newer"), text.index("2. older"))
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.A])
+
+    def test_typing_a_name_works_like_a_number_and_an_at_sign_is_forgiven(self):
+        self.answers = ["@Newer"]
+        self.start(Args(name=None))
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.B])
+
+    def test_start_offers_a_new_name_and_creates_it(self):
+        self.answers = ["brand-new"]
+        self.assertEqual(self.start(Args(name=None)), 0)
+        self.assertIn("or a new name", self.asked[0])
+        self.assertEqual(self.calls[0]["cmd"][1:2], ["--session-id"])
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--name") + 1], "brand-new")
+
+    def test_resume_never_offers_or_creates_a_new_name(self):
+        self.answers = ["ghost", "also-ghost", "nope"]
+        self.assertEqual(self.resume(Args(name=None)), 1)
+        self.assertNotIn("or a new name", self.asked[0])
+        self.assertEqual(len(self.asked), 3)
+        self.assertIn("no session called @ghost", self.text())
+        self.assertIn("Nothing was opened", self.out[-1])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.store().names(), ["newer", "older"])
+
+    def test_a_wrong_number_asks_again(self):
+        self.answers = ["9", "1"]
+        self.assertEqual(self.start(Args(name=None)), 0)
+        self.assertIn("choose 1 to 2", self.text())
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.B])
+
+    def test_enter_or_the_end_of_input_cancels_without_opening_anything(self):
+        for answers in ([""], []):
+            self.answers = list(answers)
+            self.out.clear()
+            self.assertEqual(self.start(Args(name=None)), 1)
+            self.assertIn("Nothing was opened", self.out[-1])
+        self.assertEqual(self.calls, [])
+
+    def test_a_bad_new_name_is_explained_and_asked_again(self):
+        self.answers = ["has space", "ok-name"]
+        self.start(Args(name=None))
+        self.assertIn("letters, digits", self.text())
+        self.assertEqual(self.calls[0]["cmd"][self.calls[0]["cmd"].index("--name") + 1], "ok-name")
+
+    def test_with_no_sessions_start_asks_for_a_name_and_resume_says_so_without_asking(self):
+        self.store().forget("newer")
+        self.store().forget("older")
+        self.assertEqual(self.resume(Args(name=None)), 1)
+        self.assertIn("no sessions yet", self.text())
+        self.assertEqual(self.asked, [])
+        self.out.clear()
+        self.answers = ["first"]
+        self.assertEqual(self.start(Args(name=None)), 0)
+        self.assertIn("no sessions yet", self.text())
+
+    def test_what_each_session_is_doing_is_shown(self):
+        work = os.path.join(self.agent_dir(), "workspaces", "older")
+        lock = AgentLock(session_lock_path(work))
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.answers = []
+        self.start(Args(name=None))
+        self.assertRegex(self.text(), r"2\. older.*open in a terminal")
+        self.assertRegex(self.text(), r"1\. newer.*idle")
+
+    def test_a_window_that_crashed_is_in_the_list_and_can_be_picked(self):
+        self.store().set_pending("lost", "33333333-3333-4333-8333-333333333333")
+        folder = os.path.join(self.projects, "-f")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "33333333-3333-4333-8333-333333333333.jsonl"), "w") as f:
+            f.write('{"type":"user"}\n')
+        self.answers = ["lost"]
+        self.assertEqual(self.start(Args(name=None)), 0)
+        self.assertIn("not saved", self.text())
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", "33333333-3333-4333-8333-333333333333"])
+
+    def test_only_this_agents_sessions_are_listed(self):
+        with open(os.path.join(self.home, "config.toml"), "a", encoding="utf-8") as f:
+            f.write('[[agent]]\nname = "sales"\ntoken_env = "WC_TEST_KEY_B"\n')
+        other = SessionStore(os.path.join(C.agent_dir(self.home, "sales"), "sessions.json"))
+        other.put("leads", "claude-cli", "44444444-4444-4444-8444-444444444444")
+        self.answers = []
+        self.start(Args(name=None, agent="sales"))
+        self.assertIn("leads", self.text())
+        self.assertNotIn("newer", self.text())
+
+    def test_it_still_needs_a_person(self):
+        self.answers = ["1"]
+        self.assertEqual(self.start(Args(name=None), env={"WHATSCLAW_AGENT": "1"}), 2)
+        self.assertEqual(self.asked, [])
+
+
 class TokenTests(Base):
     CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\nclaude_tokens = ["env:WC_TOK_A", "env:WC_TOK_B"]\n'
     SECRETS = {"WC_TOK_A": "tok-aaaa-secret-1111", "WC_TOK_B": "tok-bbbb-secret-2222"}
@@ -472,7 +592,7 @@ class RefusalTests(Base):
         self.assertEqual(self.calls, [])
 
     def test_bad_names_are_refused(self):
-        for bad in ("", "has space", "a" * 31, "../x"):
+        for bad in ("has space", "a" * 31, "../x"):
             self.assertEqual(self.start(Args(name=bad)), 1)
         self.assertEqual(self.calls, [])
 
@@ -550,9 +670,8 @@ class CommandLineTests(unittest.TestCase):
         self.assertNotIn("danger", S.MODES)
         self.assertNotIn("bypassPermissions", S.MODES.values())
 
-    def test_the_name_is_required(self):
-        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-            self.parse()
+    def test_the_name_is_optional_and_means_pick_from_a_list(self):
+        self.assertIsNone(self.parse().name)
 
 
 class ResumeCommandLineTests(unittest.TestCase):
@@ -570,9 +689,8 @@ class ResumeCommandLineTests(unittest.TestCase):
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             self.parse("work", "--mode", "danger")
 
-    def test_the_name_is_required(self):
-        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-            self.parse()
+    def test_the_name_is_optional_and_means_pick_from_a_list(self):
+        self.assertIsNone(self.parse().name)
 
 
 class CtrlCTests(unittest.TestCase):
