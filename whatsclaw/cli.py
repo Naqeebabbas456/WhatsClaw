@@ -63,7 +63,8 @@ def epilog(home):
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
         "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume\n"
         "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)\n"
-        "  whatsclaw resume NAME the same, for a session that already exists      whatsclaw list   see them all",
+        "  whatsclaw resume NAME the same, for a session that already exists      whatsclaw list   see them all\n"
+        "  whatsclaw purge NAME  delete a session for good (here, Claude's saved copy and the files on WhatsApp)",
         chat_section(),
         _config_hint(home),
     ])
@@ -138,21 +139,30 @@ def build_parser(home=None):
     doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
     doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
 
+    delete_text = ("Delete one session: its WhatsClaw history and files, Claude's saved conversation (only\n"
+                   "when it started in WhatsClaw's own folder), and the files WhatsClaw put on WhatsApp.\n"
+                   "It refuses while the session is open in a terminal or answering in the chat.\n"
+                   "WhatsApp chat messages can't be deleted by an agent; delete them in the app.")
+
+    def delete_arguments(p):
+        p.add_argument("name", help="the session to delete (the name after @ in WhatsApp)")
+        p.add_argument("--agent", help="the agent that owns it (needed when you have several)")
+        p.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
+        p.add_argument("--yes", action="store_true", help="don't ask you to type the name first")
+        p.add_argument("--keep-whatsapp", action="store_true", help="leave the files on WhatsApp's side alone")
+        p.set_defaults(func=lambda args, home: manage.cmd_sessions_delete(args, home))
+
     ses = sub.add_parser("sessions", help="manage a session from the terminal (delete it for good)")
     ses_sub = ses.add_subparsers(dest="action", metavar="ACTION", required=True)
-    dele = ses_sub.add_parser("delete", formatter_class=raw,
-                              help="delete one session for good, here and on WhatsApp's side",
-                              description="Delete one session: its WhatsClaw history and files, Claude's saved conversation (only\n"
-                                          "when it started in WhatsClaw's own folder), and the files WhatsClaw put on WhatsApp.\n"
-                                          "WhatsApp chat messages can't be deleted by an agent; delete them in the app.",
-                              epilog="Examples:\n  whatsclaw sessions delete cv --dry-run\n  whatsclaw sessions delete cv\n"
-                                     "  whatsclaw sessions delete cv --agent work --yes")
-    dele.add_argument("name", help="the session to delete (the name after @ in WhatsApp)")
-    dele.add_argument("--agent", help="the agent that owns it (needed when you have several)")
-    dele.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
-    dele.add_argument("--yes", action="store_true", help="don't ask you to type the name first")
-    dele.add_argument("--keep-whatsapp", action="store_true", help="leave the files on WhatsApp's side alone")
-    dele.set_defaults(func=lambda args, home: manage.cmd_sessions_delete(args, home))
+    delete_arguments(ses_sub.add_parser(
+        "delete", formatter_class=raw, help="delete one session for good (the same as whatsclaw purge NAME)",
+        description=delete_text,
+        epilog="Examples:\n  whatsclaw sessions delete cv --dry-run\n  whatsclaw sessions delete cv\n"
+               "  whatsclaw sessions delete cv --agent work --yes"))
+    delete_arguments(sub.add_parser(
+        "purge", formatter_class=raw, help="delete one session for good, here and on WhatsApp's side",
+        description=delete_text,
+        epilog="Examples:\n  whatsclaw purge cv --dry-run\n  whatsclaw purge cv\n  whatsclaw purge cv --agent work --yes"))
 
     dep = sub.add_parser("deps", formatter_class=raw,
                          help="show the optional programs (LibreOffice, OCR) and how to install them here",

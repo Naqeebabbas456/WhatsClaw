@@ -722,9 +722,11 @@ def cmd_sessions_delete(args, home, out=print, ask=input, env=os.environ, stdin=
     store = SessionStore(os.path.join(data, "sessions.json"))
     workspaces = os.path.join(data, "workspaces")
     sess = store.get(name)
-    plan = sd.plan(name, sess, os.path.join(workspaces, safe_component(name)), workspaces, cs.projects_root(env),
+    pending = None if sess else store.pending(name)  # a window that closed unexpectedly: its conversation can go too
+    plan = sd.plan(name, sess or ({"backend": "claude-cli", "id": pending["id"]} if pending else None),
+                   os.path.join(workspaces, safe_component(name)), workspaces, cs.projects_root(env),
                    [] if args.keep_whatsapp else store.media_of(name))
-    if sess is None and plan.nothing:
+    if sess is None and pending is None and plan.nothing:
         out(f"Agent {agent.name!r} has no session called {name!r}.")
         return 1
     out(sd.describe(plan))
@@ -736,6 +738,11 @@ def cmd_sessions_delete(args, home, out=print, ask=input, env=os.environ, stdin=
     except guard.GuardError as e:
         out(str(e))
         return 2
+    from . import hub
+    busy = hub.state_of(data, name)
+    if busy != hub.IDLE:
+        out(f"@{name} is {busy} right now, so it can't be deleted. Close it (or wait for the answer), then try again.")
+        return 1
     if not args.yes:
         try:
             typed = ask(f"\nType the session name ({name}) to delete it for good: ").strip().lower().lstrip("@")
