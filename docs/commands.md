@@ -9,7 +9,8 @@ Every command, in two places: the terminal on the computer that runs WhatsClaw, 
 | Command | What it does |
 |---|---|
 | `whatsclaw add` | Add an agent. Tests the key, refuses a rejected key, a duplicate name or a key another agent already uses. |
-| `whatsclaw list` | Agents, account, backend, key source, whether each is running, and session counts. |
+| `whatsclaw list` | Your sessions from every agent, newest first: mode, model, when last used, and whether each is idle, answering in the chat or open in a terminal. `--agent NAME` shows one agent's. |
+| `whatsclaw list --agents` | The agents: account, backend, key source, whether each is running, and session counts. |
 | `whatsclaw remove NAME` | Remove an agent. Its saved key and data are deleted only if you ask (`--delete-key`, `--delete-data`). |
 | `whatsclaw doctor [NAME...] [--online]` | Checks keys, that each backend's CLI is installed and signed in, and voice support. `--online` also tests keys against WhatsApp. |
 | `whatsclaw run [NAME...]` | Run every agent (the default), or only the named ones. |

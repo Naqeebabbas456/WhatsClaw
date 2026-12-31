@@ -14,7 +14,7 @@ Work through these in order:
    generated a new one), only that agent stops and says why. Copy the new key from Chat info > API key, then run
    `whatsclaw remove NAME` and `whatsclaw add` again.
 3. **Is another copy running?** WhatsApp allows one poller per key. WhatsClaw refuses to start an agent that is already
-   running somewhere else. Close the other `whatsclaw run` first (check `whatsclaw list`).
+   running somewhere else. Close the other `whatsclaw run` first (check `whatsclaw list --agents`).
 4. **Was it down for a while?** After a restart WhatsClaw answers messages up to 15 minutes old and skips older ones.
    Change this with `max_age_seconds` under `[defaults]`.
 5. **Did the AI fail?** You get "Sorry, I hit an error" in the chat and details in the terminal. Run `claude` (or

@@ -218,7 +218,7 @@ class ListTests(Base):
         lock.acquire()
         try:
             self.lines.clear()
-            manage.cmd_list(ns(), self.home, out=self.lines.append, env={})
+            manage.cmd_list(ns(agents=True), self.home, out=self.lines.append, env={})
         finally:
             lock.release()
         rows = {l.split()[0]: l for l in self.lines if l.split() and l.split()[0] in ("one", "two")}
@@ -231,11 +231,11 @@ class ListTests(Base):
         self.add(key="A", name="one")
         os.remove(os.path.join(self.home, "keys", "one.key"))
         self.lines.clear()
-        manage.cmd_list(ns(), self.home, out=self.lines.append, env={})
+        manage.cmd_list(ns(agents=True), self.home, out=self.lines.append, env={})
         self.assertIn("(MISSING)", self.text())
 
     def test_legacy_environment_setup_is_listed(self):
-        manage.cmd_list(ns(), self.home, out=self.lines.append, env={"WHATSAPP_AGENT_TOKEN": "k"})
+        manage.cmd_list(ns(agents=True), self.home, out=self.lines.append, env={"WHATSAPP_AGENT_TOKEN": "k"})
         self.assertIn("default", self.text())
         self.assertIn("environment variables", self.text())
 

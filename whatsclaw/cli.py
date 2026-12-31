@@ -115,11 +115,18 @@ def build_parser(home=None):
     add.add_argument("--force", action="store_true", help="save the agent even if WhatsApp rejects the key")
     add.set_defaults(func=lambda args, home: manage.cmd_add(args, home))
 
-    ls = sub.add_parser("list", help="show your agents and whether each is running")
+    ls = sub.add_parser("list", formatter_class=raw, help="show your sessions and whether each is open or busy",
+                        description="Every session of every agent, newest first: its mode, model, when it was last used, and\n"
+                                    "whether it is idle, answering in the chat or open in a terminal. A session whose window closed\n"
+                                    "unexpectedly shows as 'not saved' until you open it again with whatsclaw resume NAME.\n"
+                                    "With --agents it shows your agents instead: account, backend, key and whether each is running.",
+                        epilog="Examples:\n  whatsclaw list\n  whatsclaw list --agent work\n  whatsclaw list --agents")
+    ls.add_argument("--agent", metavar="NAME", help="only this agent's sessions")
+    ls.add_argument("--agents", action="store_true", help="show the agents (account, backend, key, running) instead")
     ls.set_defaults(func=lambda args, home: manage.cmd_list(args, home))
 
     rm = sub.add_parser("remove", help="remove an agent (its key and data are kept unless you ask)")
-    rm.add_argument("name", help="the agent to remove (see 'whatsclaw list')")
+    rm.add_argument("name", help="the agent to remove (see 'whatsclaw list --agents')")
     rm.add_argument("--yes", action="store_true", help="don't ask before removing")
     rm.add_argument("--delete-key", action="store_true", help="also delete its saved key")
     rm.add_argument("--delete-data", action="store_true", help="also delete its sessions and files")
