@@ -109,9 +109,10 @@ def _can_switch_accounts():
     return version is None or version >= CLAUDE_SWITCH_MIN  # unknown: try the flag
 
 
-def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
-              run=None, claude_projects=None):
-    """Open session ``args.name`` of a claude-cli agent in Claude Code, here in the terminal. Needs a person."""
+def _open(args, home, create, out=print, env=os.environ, stdin=None, stdout=None, ancestors=None,
+          run=None, claude_projects=None):
+    """Open session ``args.name`` of a claude-cli agent in Claude Code, here in the terminal. Needs a person.
+    `create`: a name that does not exist yet starts a new session (start); without it that is an error (resume)."""
     try:
         guard.require_human(env, stdin, stdout, ancestors)
     except guard.GuardError as e:
@@ -135,6 +136,10 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
     data = C.agent_dir(home, agent.name)
     store = SessionStore(os.path.join(data, "sessions.json"))
     sess = store.get(name)
+    adopt = (getattr(args, "id", None) or "").strip().lower()
+    if not create and not sess and not adopt and not store.pending(name):
+        out(_unknown(store, name))
+        return 1
     if sess and sess["backend"] != BACKEND:
         out(f"@{name} was made with the {sess['backend']} backend, so Claude Code can't open it. "
             f"Pick another name, or forget it first with !forget {name} in the chat.")
@@ -161,6 +166,13 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
     try:
         root = claude_projects or cs.projects_root(env)
         sess = sess or _recover(store, name, root, out)
+        if adopt:
+            sess = _adopt(store, name, adopt, sess, work, root, out)
+            if sess is None:
+                return 1
+        if not create and not sess:
+            out(_unknown(store, name))
+            return 1
         session_id = sess["id"] if sess else str(uuid.uuid4())
         if not sess:
             store.set_pending(name, session_id)  # a crash before Claude closes leaves this, so the next start finds it
@@ -178,6 +190,67 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
     finally:
         lock.release()
     return code or 0
+
+
+def cmd_start(args, home, **kw):
+    """whatsclaw start NAME: carry on with the session, or start it when the name is new."""
+    return _open(args, home, True, **kw)
+
+
+def cmd_resume(args, home, **kw):
+    """whatsclaw resume NAME: carry on with a session that already exists (never creates one)."""
+    return _open(args, home, False, **kw)
+
+
+def _unknown(store, name):
+    names = store.names()
+    return (f"There is no session called @{name}. "
+            + (f"Your sessions: {', '.join('@' + n for n in names)}. " if names else "You have no sessions yet. ")
+            + f"See them with: whatsclaw list. To start a new one: whatsclaw start {name}")
+
+
+def _encode_folder(path):
+    """How Claude Code names the folder that holds a working folder's conversations: every character that is not a
+    letter or digit becomes a dash."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def _lives_in(info, work):
+    """True when this conversation began in the folder `work`: the folder its own file records, or, when the file
+    does not say, the folder Claude Code filed it under."""
+    cwd = cs.cwd_of(info)
+    if cwd:
+        return os.path.normcase(os.path.realpath(cwd)) == os.path.normcase(os.path.realpath(work))
+    return os.path.basename(os.path.dirname(info.path)).lower() == _encode_folder(os.path.abspath(work)).lower()
+
+
+def _adopt(store, name, text, existing, work, root, out):
+    """whatsclaw resume NAME --id ID: link a Claude conversation to a name that has none, for example after a crash.
+    Only a conversation that lives in this session's own working folder can be resumed from there, so that is the only
+    kind accepted. Returns the saved session, or None after saying why not."""
+    if existing:
+        out(f"@{name} already has a conversation, and --id only links one to a name that has none. "
+            f"Open it with: whatsclaw resume {name}   (or delete it first with: whatsclaw purge {name})")
+        return None
+    if not cs.looks_like_id(text):
+        out("--id needs a Claude session id (or its first 8 characters or more). The list is in: whatsclaw list")
+        return None
+    found = cs.find(text, root)
+    ids = sorted({i.id for i in found})
+    if not ids:
+        out(f"I found no Claude conversation on this computer that starts with {text!r}.")
+        return None
+    if len(ids) > 1:
+        out("That start matches several conversations; give more of the id: " + ", ".join(i[:13] for i in ids))
+        return None
+    if not any(_lives_in(i, work) for i in found):
+        out("That conversation was started in another folder, and Claude Code can only resume a conversation from the "
+            "folder it began in. To carry it on from WhatsApp instead, run 'whatsclaw allow-resume' once and send "
+            f"!resume {ids[0][:8]} in the chat.")
+        return None
+    store.put(name, BACKEND, ids[0])
+    out(f"Linked conversation {ids[0][:8]} to @{name}.")
+    return store.get(name)
 
 
 def _recover(store, name, root, out):

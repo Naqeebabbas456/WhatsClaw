@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import tempfile
@@ -16,8 +17,8 @@ class Tty:
 
 
 class Args:
-    def __init__(self, name="work", agent=None, mode=None, model=None, token=None):
-        self.name, self.agent, self.mode, self.model, self.token = name, agent, mode, model, token
+    def __init__(self, name="work", agent=None, mode=None, model=None, token=None, id=None):
+        self.name, self.agent, self.mode, self.model, self.token, self.id = name, agent, mode, model, token, id
 
 
 class Base(unittest.TestCase):
@@ -45,7 +46,7 @@ class Base(unittest.TestCase):
     def store(self, name="work"):
         return SessionStore(os.path.join(self.agent_dir(name), "sessions.json"))
 
-    def start(self, args=None, env=None, code=0, writes=False):
+    def start(self, args=None, env=None, code=0, writes=False, fn=None):
         """`writes`: Claude Code leaves a conversation file behind, as it does when something was said."""
         def fake_run(cmd, cwd, env):
             self.calls.append({"cmd": cmd, "cwd": cwd, "env": env})
@@ -57,9 +58,12 @@ class Base(unittest.TestCase):
                     f.write('{"type":"user"}\n')
             return code
 
-        return S.cmd_start(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
-                           stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run,
-                           claude_projects=self.projects)
+        return (fn or S.cmd_start)(args or Args(), self.home, out=self.out.append, env={} if env is None else env,
+                                   stdin=Tty(), stdout=Tty(), ancestors=lambda: [], run=fake_run,
+                                   claude_projects=self.projects)
+
+    def resume(self, args=None, **kw):
+        return self.start(args, fn=S.cmd_resume, **kw)
 
 
 class LaunchTests(Base):
@@ -229,6 +233,139 @@ class CrashRecoveryTests(Base):
         store = self.store()
         store.forget("fresh")
         self.assertIsNone(store.pending("fresh"))
+
+
+class ResumeTests(Base):
+    ID = "11111111-1111-4111-8111-111111111111"
+
+    def folder_of_work(self):
+        """The Claude Code folder that belongs to the session `work`'s own working folder."""
+        work = os.path.join(self.agent_dir(), "workspaces", "work")
+        return os.path.join(self.projects, S._encode_folder(os.path.abspath(work)))
+
+    def conversation(self, sid, folder=None, cwd=None):
+        folder = folder or self.folder_of_work()
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, sid + ".jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", **({"cwd": cwd} if cwd else {})}) + "\n")
+
+    def work(self):
+        return os.path.join(self.agent_dir(), "workspaces", "work")
+
+    def test_an_existing_session_is_opened_where_it_left_off(self):
+        self.store().put("work", "claude-cli", self.ID)
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.ID])
+        self.assertIn("Resuming it", self.out[0])
+
+    def test_an_unknown_name_is_an_error_that_creates_nothing_and_points_the_way(self):
+        self.store().put("other", "claude-cli", self.ID)
+        self.assertEqual(self.resume(Args(name="nope")), 1)
+        text = self.out[-1]
+        self.assertIn("no session called @nope", text)
+        self.assertIn("@other", text)
+        self.assertIn("whatsclaw list", text)
+        self.assertIn("whatsclaw start nope", text)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.store().names(), ["other"])
+        self.assertIsNone(self.store().pending("nope"))
+        self.assertFalse(os.path.exists(os.path.join(self.agent_dir(), "workspaces", "nope")))
+
+    def test_with_no_sessions_at_all_it_says_so(self):
+        self.assertEqual(self.resume(Args(name="nope")), 1)
+        self.assertIn("no sessions yet", self.out[-1])
+
+    def test_start_still_creates_a_new_session_for_the_same_unknown_name(self):
+        self.assertEqual(self.start(Args(name="nope")), 0)
+        self.assertEqual(self.calls[0]["cmd"][1], "--session-id")
+
+    def test_a_window_that_crashed_is_picked_up_by_resume(self):
+        self.store().set_pending("work", self.ID)
+        self.conversation(self.ID)
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.ID])
+        self.assertTrue(any("not saved" in line for line in self.out))
+
+    def test_a_crashed_window_where_nothing_was_said_is_not_a_session(self):
+        self.store().set_pending("work", self.ID)
+        self.assertEqual(self.resume(), 1)
+        self.assertIn("no session called @work", self.out[-1])
+        self.assertIsNone(self.store().pending("work"))
+        self.assertEqual(self.calls, [])
+
+    def test_the_same_options_as_start_apply(self):
+        self.store().put("work", "claude-cli", self.ID)
+        self.resume(Args(model="opus", mode="plan"))
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[cmd.index("--model") + 1], "opus")
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertEqual(cmd[-1 - len(cmd[cmd.index("--disallowedTools") + 1:])], "--disallowedTools")
+
+    def test_an_agent_or_a_pipe_cannot_resume(self):
+        self.store().put("work", "claude-cli", self.ID)
+        self.assertEqual(self.resume(env={"WHATSCLAW_AGENT": "1"}), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_session_of_another_backend_is_refused(self):
+        self.store().put("work", "codex-cli", "abc")
+        self.assertEqual(self.resume(), 1)
+        self.assertIn("codex-cli", self.out[-1])
+
+    # --id: link a conversation that has no name yet
+    def test_id_links_a_conversation_from_this_sessions_own_folder_and_opens_it(self):
+        self.conversation(self.ID)
+        self.assertEqual(self.resume(Args(id=self.ID[:8])), 0)
+        self.assertEqual(self.store().get("work")["id"], self.ID)
+        self.assertEqual(self.calls[0]["cmd"][:3], ["claude", "--resume", self.ID])
+        self.assertTrue(any("Linked conversation 11111111" in line for line in self.out))
+
+    def test_id_trusts_the_folder_the_conversation_file_records_over_where_it_is_filed(self):
+        os.makedirs(self.work(), exist_ok=True)
+        self.conversation(self.ID, folder=os.path.join(self.projects, "-filed-oddly"), cwd=self.work())
+        self.assertEqual(self.resume(Args(id=self.ID[:8])), 0)
+        self.assertEqual(self.store().get("work")["id"], self.ID)
+
+    def test_id_refuses_a_conversation_whose_file_says_it_began_elsewhere(self):
+        self.conversation(self.ID, cwd=os.path.join(self.home, "somewhere", "else"))
+        self.assertEqual(self.resume(Args(id=self.ID[:8])), 1)
+        self.assertIn("another folder", self.out[-1])
+        self.assertIsNone(self.store().get("work"))
+
+    def test_id_accepts_the_whole_id_in_capitals(self):
+        self.conversation(self.ID)
+        self.assertEqual(self.resume(Args(id=self.ID.upper())), 0)
+
+    def test_id_refuses_a_conversation_from_another_folder_and_links_nothing(self):
+        self.conversation(self.ID, folder=os.path.join(self.projects, "-some-other-project"))
+        self.assertEqual(self.resume(Args(id=self.ID[:8])), 1)
+        self.assertIn("another folder", self.out[-1])
+        self.assertIn("allow-resume", self.out[-1])
+        self.assertIsNone(self.store().get("work"))
+        self.assertEqual(self.calls, [])
+
+    def test_id_with_nothing_found_or_too_short_or_ambiguous_says_so(self):
+        self.assertEqual(self.resume(Args(id="deadbeef")), 1)
+        self.assertIn("found no Claude conversation", self.out[-1])
+        self.assertEqual(self.resume(Args(id="abc")), 1)
+        self.assertIn("needs a Claude session id", self.out[-1])
+        self.conversation("11111111-1111-4111-8111-111111111111")
+        self.conversation("11111111-2222-4222-8222-222222222222")
+        self.assertEqual(self.resume(Args(id="11111111")), 1)
+        self.assertIn("matches several", self.out[-1])
+        self.assertIsNone(self.store().get("work"))
+        self.assertEqual(self.calls, [])
+
+    def test_id_is_refused_for_a_name_that_already_has_a_conversation(self):
+        self.store().put("work", "claude-cli", self.ID)
+        self.conversation("22222222-2222-4222-8222-222222222222")
+        self.assertEqual(self.resume(Args(id="22222222")), 1)
+        self.assertIn("already has a conversation", self.out[-1])
+        self.assertEqual(self.store().get("work")["id"], self.ID)
+        self.assertEqual(self.calls, [])
+
+    def test_the_folder_name_follows_claudes_rule(self):
+        self.assertEqual(S._encode_folder("/srv/a b/.whatsclaw/x"), "-srv-a-b--whatsclaw-x")
+        self.assertEqual(S._encode_folder("C:\\Users\\ua97r\\.whatsclaw"), "C--Users-ua97r--whatsclaw")
 
 
 class TokenTests(Base):
@@ -412,6 +549,26 @@ class CommandLineTests(unittest.TestCase):
             self.parse("work", "--mode", "danger")
         self.assertNotIn("danger", S.MODES)
         self.assertNotIn("bypassPermissions", S.MODES.values())
+
+    def test_the_name_is_required(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse()
+
+
+class ResumeCommandLineTests(unittest.TestCase):
+    def parse(self, *argv):
+        from whatsclaw.cli import build_parser
+        return build_parser().parse_args(["resume", *argv])
+
+    def test_every_option_is_read_and_it_runs_the_resume_command(self):
+        args = self.parse("work", "--id", "3f2a91c4", "--agent", "sales", "--token", "t", "--model", "opus", "--mode", "edits")
+        self.assertEqual((args.name, args.id, args.agent, args.token, args.model, args.mode),
+                         ("work", "3f2a91c4", "sales", "t", "opus", "edits"))
+        self.assertIn("cmd_resume", args.func.__code__.co_names)
+
+    def test_a_danger_mode_does_not_exist_here_either(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse("work", "--mode", "danger")
 
     def test_the_name_is_required(self):
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):

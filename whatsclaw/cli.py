@@ -62,7 +62,8 @@ def epilog(home):
         "  ask for changes and the edited file comes back to you in WhatsApp.",
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
         "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume\n"
-        "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)",
+        "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)\n"
+        "  whatsclaw resume NAME the same, for a session that already exists      whatsclaw list   see them all",
         chat_section(),
         _config_hint(home),
     ])
@@ -250,6 +251,22 @@ def build_parser(home=None):
     st.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
     st.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
     st.set_defaults(func=lambda args, home: start.cmd_start(args, home))
+
+    rs = sub.add_parser("resume", formatter_class=raw,
+                        help="open a session that already exists in Claude Code here in the terminal",
+                        description="Open an existing session in Claude Code, in this terminal, and carry on where it left off. It never\n"
+                                    "creates one: an unknown name is an error (use whatsclaw start NAME to begin a new session). See what\n"
+                                    "exists with whatsclaw list. With --id it first links a Claude conversation that has no name yet, for\n"
+                                    "example after a window crashed, to NAME. You must run it yourself in a terminal; an agent cannot.",
+                        epilog="Examples:\n  whatsclaw resume work\n  whatsclaw resume work --mode plan\n"
+                               "  whatsclaw resume work --id 3f2a91c4\n  whatsclaw resume work --agent sales --model opus")
+    rs.add_argument("name", metavar="NAME", help="the session name, as in @NAME in the chat")
+    rs.add_argument("--id", metavar="ID", help="first link the Claude conversation with this id (8+ characters) to NAME")
+    rs.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
+    rs.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")
+    rs.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
+    rs.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
+    rs.set_defaults(func=lambda args, home: start.cmd_resume(args, home))
 
     su = sub.add_parser("setup", formatter_class=raw,
                         help="see what WhatsClaw needs on this computer (Python, Claude, Codex, extras) and what is missing",
