@@ -158,6 +158,79 @@ class SaveAfterExitTests(Base):
             self.assertEqual(to_whatsapp(text), text)
 
 
+class CrashRecoveryTests(Base):
+    """A window that dies (power cut, terminal closed, crash) must not lose the session's name."""
+
+    def crash(self, args=None, writes=True):
+        def dying_run(cmd, cwd, env):
+            self.calls.append({"cmd": cmd, "cwd": cwd, "env": env})
+            if writes:
+                sid = cmd[cmd.index("--session-id") + 1] if "--session-id" in cmd else cmd[cmd.index("--resume") + 1]
+                folder = os.path.join(self.projects, "-some-folder")
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, sid + ".jsonl"), "w", encoding="utf-8") as f:
+                    f.write('{"type":"user"}\n')
+            raise RuntimeError("the window was killed")
+
+        with self.assertRaises(RuntimeError):
+            S.cmd_start(args or Args(name="fresh"), self.home, out=self.out.append, env={}, stdin=Tty(), stdout=Tty(),
+                        ancestors=lambda: [], run=dying_run, claude_projects=self.projects)
+
+    def test_the_id_is_recorded_before_claude_starts_but_the_chat_cannot_see_it_yet(self):
+        seen = {}
+
+        def run(cmd, cwd, env):
+            seen["pending"] = self.store().pending("fresh")
+            seen["session"] = self.store().get("fresh")
+            seen["names"] = self.store().names()
+            return 0
+
+        S.cmd_start(Args(name="fresh"), self.home, out=self.out.append, env={}, stdin=Tty(), stdout=Tty(),
+                    ancestors=lambda: [], run=run, claude_projects=self.projects)
+        self.assertRegex(seen["pending"]["id"], r"^[0-9a-f-]{36}$")
+        self.assertIsNone(seen["session"])
+        self.assertEqual(seen["names"], [])
+
+    def test_a_clean_exit_with_a_conversation_saves_the_session_and_clears_the_leftover(self):
+        self.start(Args(name="fresh"), writes=True)
+        self.assertIsNotNone(self.store().get("fresh"))
+        self.assertIsNone(self.store().pending("fresh"))
+
+    def test_a_clean_exit_with_nothing_said_leaves_nothing_behind(self):
+        self.start(Args(name="fresh"))
+        self.assertIsNone(self.store().get("fresh"))
+        self.assertIsNone(self.store().pending("fresh"))
+
+    def test_after_a_crash_the_next_start_carries_on_from_the_same_conversation(self):
+        self.crash()
+        crashed_id = self.calls[0]["cmd"][self.calls[0]["cmd"].index("--session-id") + 1]
+        self.assertIsNone(self.store().get("fresh"))
+        self.assertEqual(self.store().pending("fresh")["id"], crashed_id)
+        self.calls.clear()
+        self.out.clear()
+        self.assertEqual(self.start(Args(name="fresh")), 0)
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[:3], ["claude", "--resume", crashed_id])
+        self.assertTrue(any("not saved" in line for line in self.out))
+        self.assertEqual(self.store().get("fresh")["id"], crashed_id)
+        self.assertIsNone(self.store().pending("fresh"))
+
+    def test_after_a_crash_with_nothing_said_the_next_start_is_simply_a_new_session(self):
+        self.crash(writes=False)
+        first = self.store().pending("fresh")["id"]
+        self.calls.clear()
+        self.start(Args(name="fresh"))
+        cmd = self.calls[0]["cmd"]
+        self.assertEqual(cmd[1], "--session-id")
+        self.assertNotEqual(cmd[2], first)
+
+    def test_forgetting_a_session_also_drops_its_leftover(self):
+        self.crash()
+        store = self.store()
+        store.forget("fresh")
+        self.assertIsNone(store.pending("fresh"))
+
+
 class TokenTests(Base):
     CONFIG = '[[agent]]\nname = "work"\ntoken_env = "WC_TEST_KEY_A"\nclaude_tokens = ["env:WC_TOK_A", "env:WC_TOK_B"]\n'
     SECRETS = {"WC_TOK_A": "tok-aaaa-secret-1111", "WC_TOK_B": "tok-bbbb-secret-2222"}

@@ -159,7 +159,11 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
             "Try again in a moment.")
         return 1
     try:
+        root = claude_projects or cs.projects_root(env)
+        sess = sess or _recover(store, name, root, out)
         session_id = sess["id"] if sess else str(uuid.uuid4())
+        if not sess:
+            store.set_pending(name, session_id)  # a crash before Claude closes leaves this, so the next start finds it
         cmd = [*command("claude")]
         cmd += ["--resume", session_id] if sess else ["--session-id", session_id, "--name", name]
         if sess and label and _can_switch_accounts():
@@ -170,16 +174,34 @@ def cmd_start(args, home, out=print, env=os.environ, stdin=None, stdout=None, an
         out(f"Opening @{name} (agent {agent.name}) in Claude Code. " + ("Resuming it. " if sess else "A new session. ")
             + (f"Signed in with Claude token {label!r}." if label else "Using the Claude login on this computer."))
         code = (run or _run)(cmd, cwd=work, env=agent_env(extra=extra, drop=T.DROP_FOR_TOKEN if label else ()))
-        _remember(store, name, session_id, bool(sess), claude_projects or cs.projects_root(env), out)
+        _remember(store, name, session_id, bool(sess), root, out)
     finally:
         lock.release()
     return code or 0
+
+
+def _recover(store, name, root, out):
+    """A window that crashed (or was killed) never reached _remember, so its new session was never saved. Its id was
+    kept as pending: if Claude Code wrote the conversation, it becomes the session now; if not, nothing was said and
+    the leftover is dropped."""
+    pending = store.pending(name)
+    if not pending:
+        return None
+    if cs.find(pending["id"], root):
+        store.put(name, BACKEND, pending["id"])
+        store.clear_pending(name)
+        out(f"@{name} was not saved when its window last closed, but the conversation is still on this computer. "
+            "Carrying on from it.")
+        return store.get(name)
+    store.clear_pending(name)
+    return None
 
 
 def _remember(store, name, session_id, existed, root, out):
     """After Claude Code closes: make the chat able to continue what was said here. A new session is saved only if
     Claude Code actually wrote a conversation, so opening a window and closing it again leaves nothing half-made."""
     written = bool(cs.find(session_id, root))
+    store.clear_pending(name)
     if written:
         store.put(name, BACKEND, session_id)  # also makes it the session the chat continues
         out(f"@{name} is saved. In WhatsApp, send @{name} and your message to carry on.")

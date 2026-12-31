@@ -71,3 +71,34 @@ class SessionStoreTimes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PendingSessions(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = SessionStore(os.path.join(self.dir.name, "sessions.json"), clock=Clock(500.0))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_a_pending_session_is_remembered_but_is_not_a_session(self):
+        self.store.set_pending("work", "id-1")
+        self.assertEqual(self.store.pending("work"), {"id": "id-1", "at": 500.0})
+        self.assertEqual(self.store.pending_names(), ["work"])
+        self.assertIsNone(self.store.get("work"))
+        self.assertEqual(self.store.names(), [])
+        self.assertEqual(self.store.last, "main")
+
+    def test_it_can_be_cleared_and_an_older_file_without_it_still_loads(self):
+        self.store.set_pending("work", "id-1")
+        self.store.clear_pending("work")
+        self.assertIsNone(self.store.pending("work"))
+        self.store.clear_pending("work")  # clearing nothing is fine
+        with open(self.store.path, "w", encoding="utf-8") as f:
+            json.dump({"last": "main", "sessions": {}}, f)
+        self.assertIsNone(self.store.pending("work"))
+
+    def test_forgetting_a_name_drops_its_pending_record(self):
+        self.store.set_pending("work", "id-1")
+        self.store.forget("work")
+        self.assertEqual(self.store.pending_names(), [])
