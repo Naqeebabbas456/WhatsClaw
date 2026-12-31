@@ -119,7 +119,10 @@ Stuck? Run `whatsclaw doctor --online`, or read [Troubleshooting](docs/troublesh
 | `yes` / `no` / `always` | Answers the agent when it asks permission. |
 | `!resume`, `!resume 2`, `!resume ID` | List your sessions, switch to one, or carry on a Claude session from your terminal (`whatsclaw allow-resume` first). |
 | `whatsclaw setup` | (At your terminal.) Checks what is installed, installs what is missing after asking, adds your agent and tests it. `--check` only looks. |
-| `whatsclaw start work` | (At your terminal, any OS.) Opens the session `@work` in Claude Code on your computer; the chat carries on from it. |
+| `whatsclaw list` | (At your terminal.) Every session, newest first, and whether it is idle, answering in the chat or open in a terminal. |
+| `whatsclaw start work` | (At your terminal, any OS.) Opens the session `@work` in Claude Code on your computer; the chat carries on from it. A new name starts a new session. |
+| `whatsclaw resume work` | Opens a session that already exists (never creates one). With no name, `start` and `resume` show a list to pick from; with several names (`start a b c`) each opens in its own tab or window. |
+| `whatsclaw purge work` | Deletes a session for good (asks you to type its name; refuses while it is open). |
 | `!sessions`, `!forget work`, `!delete work` | List your sessions, stop resuming one, or delete one for good (asks first). |
 | `!stop` | Cancels the running task. |
 | `!help` | Shows every command. |

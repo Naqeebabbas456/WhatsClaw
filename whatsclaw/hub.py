@@ -44,6 +44,14 @@ def state_of(data_dir, name):
     return IN_CHAT if holder and holder == bridge else IN_TERMINAL
 
 
+def held_by_other(lock_path):
+    """True when a program other than this one holds the session lock: a terminal opened with whatsclaw start. The
+    bridge calls this for its own sessions, so its own answer in progress is not counted."""
+    if not is_running(lock_path):
+        return False
+    return AgentLock.holder(lock_path) != os.getpid()
+
+
 def session_rows(cfg, home, env=None, agent=None, claude_root=None):
     """Every session (newest first) as Rows. A window that crashed before its name was saved shows up too, as
     'not saved', when its conversation is still on this computer."""

@@ -27,7 +27,12 @@ Each agent has its own key, backend and sessions. See README.md for what it does
 - `whatsclaw/backends/` one file per AI backend. `style.py` is how replies are worded and shown on WhatsApp.
 - `approvals.py`, `guard.py`, `modes.py` permission modes and the yes/no approval flow. `sendfiles.py` sending computer files.
 - `start.py` is `whatsclaw start NAME`: Claude Code in the terminal on a chat session (token sign-in, same deny rules as the chat, holds the
-  per-session lock from `locks.py` that the router also takes every turn). Human-only; the child is marked as an agent.
+  per-session lock from `locks.py` that the router also takes every turn). Human-only; the child is marked as an agent. It also holds
+  `resume` (never creates; `--id` links a conversation from the session's own folder), the no-name picker, several names (`tabs.py`
+  opens one tab/window each by running the ordinary single-name command; names are re-checked, never a shell string) and the
+  pending record (`sessions.py`) written at launch, so a crashed window's conversation is found again.
+- `hub.py` is the read-only view of every session (`whatsclaw list`, the pickers, `purge`'s busy check): idle / answering in chat /
+  open in a terminal, told apart by the session lock and the bridge's process id.
 - `setup.py` is `whatsclaw setup` (the check, and the guided `Wizard`); `installers.py` has the plans and the safe runner it uses
   (Claude Code, Codex, Node, extras, PATH, the launcher). Everything that differs by operating system lives in `platforms/` (one
   module each for macOS, Windows and Linux, all with the same functions, picked by `platforms.for_platform`): `setup.py` and

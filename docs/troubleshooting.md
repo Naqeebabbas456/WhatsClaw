@@ -101,6 +101,14 @@ that reply; close Claude Code (Ctrl+D or `/exit`) and send it again. If `start` 
 message in that session or another terminal has it open; wait a moment and try again. The lock goes away by itself if a
 program dies.
 
+## I started a session in a terminal and the window crashed
+
+The conversation is still on the computer. Run `whatsclaw list`: a session whose window closed unexpectedly shows as
+"not saved". `whatsclaw resume NAME` (or `whatsclaw start NAME`) carries on from it. If the name was never recorded at all,
+find the conversation's id and link it: `whatsclaw resume NAME --id ID` (8 or more characters of the id). That works only for
+a conversation that began in that session's own folder; for any other, run `whatsclaw allow-resume` once and send
+`!resume ID` in the chat.
+
 ## A scanned PDF can't be read
 
 The PDF is a picture of text. Install the OCR programs with `whatsclaw deps --install` (Tesseract and Poppler). For
