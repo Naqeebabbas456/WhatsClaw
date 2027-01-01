@@ -14,6 +14,7 @@ from whatsclaw import guard, manage
 from whatsclaw.approvals import Audit, Broker, Gatekeeper, Policy, describe
 from whatsclaw.backends.base import Backend
 from whatsclaw.bot import Bot
+from whatsclaw.locks import AgentLock, session_lock_path
 from whatsclaw.media import Attachment
 from whatsclaw.replay import History
 from whatsclaw.router import Router
@@ -398,8 +399,84 @@ class TerminalTests(Home, unittest.TestCase):
         self.assertTrue(os.path.exists(self.jsonl))
         self.assertIn("Left alone", out)
 
+    # purge is the short name of the same command; it must not pull a session out from under a running program
+    def hold(self, name="cv", agent="dev"):
+        lock = AgentLock(session_lock_path(os.path.join(C.agent_dir(self.home, agent), "workspaces", name)))
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        return lock
+
+    def test_a_session_open_in_a_terminal_is_not_deleted(self):
+        lock = self.hold()
+        code, out = self.run_cmd(yes=True)
+        self.assertEqual(code, 1)
+        self.assertIn("open in a terminal", out)
+        self.assertIn("can't be deleted", out)
+        self.assertTrue(os.path.isdir(self.work) and os.path.exists(self.jsonl))
+        self.assertEqual(self.store.names(), ["cv"])
+        self.assertEqual(self.built, [])
+        lock.release()
+        self.assertEqual(self.run_cmd(yes=True)[0], 0)
+        self.assertEqual(self.store.names(), [])
+
+    def test_a_session_the_chat_is_answering_in_is_not_deleted(self):
+        self.hold()
+        bridge = AgentLock(os.path.join(C.agent_dir(self.home, "dev"), "run.lock"))
+        self.assertTrue(bridge.acquire())
+        self.addCleanup(bridge.release)
+        code, out = self.run_cmd(yes=True)
+        self.assertEqual(code, 1)
+        self.assertIn("answering in chat", out)
+        self.assertTrue(os.path.isdir(self.work))
+
+    def test_a_dry_run_is_still_allowed_while_it_is_open(self):
+        self.hold()
+        code, out = self.run_cmd(dry=True, tty=False)
+        self.assertEqual(code, 0)
+        self.assertIn("Dry run", out)
+
+    def test_a_window_that_closed_unexpectedly_can_be_purged_too(self):
+        lost = "99999999-8888-4777-8666-555555555555"
+        work = os.path.join(C.agent_dir(self.home, "dev"), "workspaces", "lost")
+        os.makedirs(work)
+        folder = os.path.join(self.claude, "projects", "-lost")
+        os.makedirs(folder)
+        convo = os.path.join(folder, lost + ".jsonl")
+        with open(convo, "w") as f:
+            f.write(json.dumps({"type": "user", "cwd": work, "message": {"content": "hi"}}) + "\n")
+        self.store.set_pending("lost", lost)
+        self.assertEqual(self.store.names(), ["cv"])  # not a session yet
+        code, out = self.run_cmd(name="lost", yes=True)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(work) or os.path.exists(convo))
+        self.assertIsNone(self.store.pending("lost"))
+        self.assertEqual(self.store.names(), ["cv"])  # the other session is untouched
+
+
+class PurgeCommandLineTests(unittest.TestCase):
+    def parse(self, *argv):
+        from whatsclaw.cli import build_parser
+        return build_parser().parse_args(list(argv))
+
+    def test_purge_and_sessions_delete_are_the_same_command(self):
+        a = self.parse("purge", "cv", "--agent", "dev", "--dry-run", "--yes", "--keep-whatsapp")
+        b = self.parse("sessions", "delete", "cv", "--agent", "dev", "--dry-run", "--yes", "--keep-whatsapp")
+        for args in (a, b):
+            self.assertEqual((args.name, args.agent, args.dry_run, args.yes, args.keep_whatsapp), ("cv", "dev", True, True, True))
+            self.assertIn("cmd_sessions_delete", args.func.__code__.co_names)
+
+    def test_the_name_is_required(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.parse("purge")
+
 
 class AgentGuardTests(unittest.TestCase):
+    def test_an_agent_cannot_open_resume_or_purge_a_session(self):
+        policy = Policy(protected=[os.path.expanduser("~/.whatsclaw")])
+        for cmd in ("whatsclaw purge cv --yes", ".venv/bin/whatsclaw purge cv", "python3 -m whatsclaw purge cv --yes",
+                    "whatsclaw resume cv", "python3 -m whatsclaw resume cv --id 3f2a91c4", "whatsclaw list"):
+            self.assertEqual(policy.check("s", "Bash", {"command": cmd}, describe("Bash", {"command": cmd})), "deny", cmd)
+
     def test_an_agent_cannot_run_the_delete_command(self):
         policy = Policy(protected=[os.path.expanduser("~/.whatsclaw")])
         for cmd in ("whatsclaw sessions delete cv --yes", ".venv/bin/whatsclaw sessions delete cv",

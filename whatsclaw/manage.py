@@ -214,7 +214,39 @@ def _agent_from_raw(raw_agent):
 # ---------------------------------------------------------------------------
 # list
 # ---------------------------------------------------------------------------
-def cmd_list(args, home, out=print, env=os.environ):
+def _agent_state(home, a):
+    lock = os.path.join(C.agent_dir(home, a.name), "run.lock")
+    return "running" if is_running(lock) else "stopped"
+
+
+def cmd_list(args, home, out=print, env=os.environ, now=None):
+    """The sessions of every agent (what is open where), or with --agents the agents themselves."""
+    import time
+
+    from . import hub
+    from .start import _load
+    if getattr(args, "agents", False):
+        return cmd_list_agents(args, home, out, env)
+    cfg = _load(home, env)
+    wanted = (getattr(args, "agent", None) or "").lower() or None
+    if wanted and wanted not in [a.name for a in cfg.agents]:
+        out(f"There is no agent called {wanted!r}. Your agents: {', '.join(a.name for a in cfg.agents)}")
+        return 1
+    out("Agents: " + ", ".join(f"{a.name} ({_agent_state(home, a)})" for a in cfg.agents) + "   (details: whatsclaw list --agents)")
+    rows = hub.session_rows(cfg, home, env, wanted)
+    if not rows:
+        out("\nNo sessions yet. Send '@name message' to your agent in WhatsApp, or run: whatsclaw start NAME")
+        return 0
+    out("")
+    for line in hub.table(rows, time.time() if now is None else now):
+        out(line)
+    out("\nOpen one here: whatsclaw resume NAME     New one: whatsclaw start NAME     Delete one: whatsclaw purge NAME")
+    if any(r.state == hub.UNSAVED for r in rows):
+        out("A 'not saved' session was open in a window that closed unexpectedly. 'whatsclaw resume NAME' carries on from it.")
+    return 0
+
+
+def cmd_list_agents(args, home, out=print, env=os.environ):
     cfg = C.load_config(home, env)
     rows = [("NAME", "ACCOUNT", "BACKEND", "KEY", "STATE", "SESSIONS")]
     for a in cfg.agents:
@@ -690,9 +722,11 @@ def cmd_sessions_delete(args, home, out=print, ask=input, env=os.environ, stdin=
     store = SessionStore(os.path.join(data, "sessions.json"))
     workspaces = os.path.join(data, "workspaces")
     sess = store.get(name)
-    plan = sd.plan(name, sess, os.path.join(workspaces, safe_component(name)), workspaces, cs.projects_root(env),
+    pending = None if sess else store.pending(name)  # a window that closed unexpectedly: its conversation can go too
+    plan = sd.plan(name, sess or ({"backend": "claude-cli", "id": pending["id"]} if pending else None),
+                   os.path.join(workspaces, safe_component(name)), workspaces, cs.projects_root(env),
                    [] if args.keep_whatsapp else store.media_of(name))
-    if sess is None and plan.nothing:
+    if sess is None and pending is None and plan.nothing:
         out(f"Agent {agent.name!r} has no session called {name!r}.")
         return 1
     out(sd.describe(plan))
@@ -704,6 +738,11 @@ def cmd_sessions_delete(args, home, out=print, ask=input, env=os.environ, stdin=
     except guard.GuardError as e:
         out(str(e))
         return 2
+    from . import hub
+    busy = hub.state_of(data, name)
+    if busy != hub.IDLE:
+        out(f"@{name} is {busy} right now, so it can't be deleted. Close it (or wait for the answer), then try again.")
+        return 1
     if not args.yes:
         try:
             typed = ask(f"\nType the session name ({name}) to delete it for good: ").strip().lower().lstrip("@")

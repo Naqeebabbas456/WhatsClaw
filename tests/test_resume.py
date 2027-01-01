@@ -6,6 +6,7 @@ import unittest
 from tests.test_bot import FakeClient  # noqa: F401  (keeps the test helpers importable together)
 from whatsclaw import claude_sessions as cs
 from whatsclaw.backends.base import Backend
+from whatsclaw.locks import AgentLock, session_lock_path
 from whatsclaw.replay import History
 from whatsclaw.router import Router
 from whatsclaw.sessions import SessionStore
@@ -109,6 +110,51 @@ class ListTests(Base):
         self.say("!resume 1")
         self.say("!resume a")
         self.assertEqual(self.backend.calls, [])
+
+
+class TerminalMarkTests(Base):
+    """A session someone has open with `whatsclaw start` says so in the chat's lists."""
+
+    def open_in_terminal(self, name, pid="999999"):
+        """Hold the session's lock the way another program does: the lock file names that program's process id."""
+        path = session_lock_path(self.router.workspace(name))
+        lock = AgentLock(path)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        with open(path, "r+b") as f:
+            f.seek(1)
+            f.write(pid.encode())
+            f.truncate()
+        return lock
+
+    def test_the_resume_list_and_sessions_mark_only_the_open_one(self):
+        self.session("work", "q", "a", age=60)
+        self.session("old", "q", "a", age=7200)
+        lock = self.open_in_terminal("work")
+        listing = self.say("!resume")
+        self.assertIn("1. @work: chat, 1 minute ago (open in a terminal)", listing)
+        self.assertNotIn("@old: chat, 2 hours ago (open", listing)
+        self.assertIn("old, work (open in a terminal)", self.say("!sessions"))
+        lock.release()
+        self.assertNotIn("open in a terminal", self.say("!resume"))
+        self.assertNotIn("open in a terminal", self.say("!sessions"))
+
+    def test_a_session_the_chat_itself_is_answering_in_is_not_called_a_terminal(self):
+        import os as _os
+        self.session("work", "q", "a")
+        path = session_lock_path(self.router.workspace("work"))
+        lock = AgentLock(path)
+        self.assertTrue(lock.acquire())       # this process, like the bridge answering a message
+        self.addCleanup(lock.release)
+        self.assertEqual(AgentLock.holder(path), _os.getpid())
+        self.assertNotIn("open in a terminal", self.say("!resume"))
+
+    def test_asking_for_the_list_does_not_create_folders(self):
+        self.session("work", "q", "a")
+        before = sorted(os.listdir(self.router.workspace("work")))
+        self.say("!resume")
+        self.say("!sessions")
+        self.assertEqual(sorted(os.listdir(self.router.workspace("work"))), before)
 
 
 class SwitchTests(Base):

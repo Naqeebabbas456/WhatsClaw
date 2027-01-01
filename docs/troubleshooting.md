@@ -14,7 +14,7 @@ Work through these in order:
    generated a new one), only that agent stops and says why. Copy the new key from Chat info > API key, then run
    `whatsclaw remove NAME` and `whatsclaw add` again.
 3. **Is another copy running?** WhatsApp allows one poller per key. WhatsClaw refuses to start an agent that is already
-   running somewhere else. Close the other `whatsclaw run` first (check `whatsclaw list`).
+   running somewhere else. Close the other `whatsclaw run` first (check `whatsclaw list --agents`).
 4. **Was it down for a while?** After a restart WhatsClaw answers messages up to 15 minutes old and skips older ones.
    Change this with `max_age_seconds` under `[defaults]`.
 5. **Did the AI fail?** You get "Sorry, I hit an error" in the chat and details in the terminal. Run `claude` (or
@@ -100,6 +100,14 @@ A session can be used by one program at a time. While `whatsclaw start NAME` has
 that reply; close Claude Code (Ctrl+D or `/exit`) and send it again. If `start` itself says busy, the bridge is answering a
 message in that session or another terminal has it open; wait a moment and try again. The lock goes away by itself if a
 program dies.
+
+## I started a session in a terminal and the window crashed
+
+The conversation is still on the computer. Run `whatsclaw list`: a session whose window closed unexpectedly shows as
+"not saved". `whatsclaw resume NAME` (or `whatsclaw start NAME`) carries on from it. If the name was never recorded at all,
+find the conversation's id and link it: `whatsclaw resume NAME --id ID` (8 or more characters of the id). That works only for
+a conversation that began in that session's own folder; for any other, run `whatsclaw allow-resume` once and send
+`!resume ID` in the chat.
 
 ## A scanned PDF can't be read
 

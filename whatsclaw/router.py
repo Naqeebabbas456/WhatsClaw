@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from . import claude_sessions as cs
 from . import claude_tokens
+from . import hub
 from . import session_delete as sd
 from .approvals import parse_answer
 from .backends.base import BackendError, SessionLost
@@ -422,7 +423,7 @@ class Router:
             return Reply("Stream mode is turned off for this agent (nothing can run commands now). "
                          "Send +stream to turn it on again.")
         if low == "!sessions":
-            names = ", ".join(self.store.names()) or "(none yet)"
+            names = ", ".join(n + self._in_terminal(n) for n in self.store.names()) or "(none yet)"
             return Reply(f"Sessions: {names}\nCurrent: @{self.store.last}\n"
                          f"Backend: {self.backend.name}\n"
                          "Use '@name message' to switch or create one.")
@@ -554,6 +555,10 @@ class Router:
                 return f"{n} {unit}{'' if n == 1 else 's'} ago"
         return "just now"
 
+    def _in_terminal(self, name):
+        """' (open in a terminal)' for a session someone has open with whatsclaw start, else nothing."""
+        return " (open in a terminal)" if hub.held_by_other(session_lock_path(self.workspace(name))) else ""
+
     def _ago(self, name):
         at = self.store.used_at(name)
         return "a while ago" if at is None else self._since(self.clock() - at)
@@ -604,7 +609,7 @@ class Router:
         lines = ["Your sessions, newest first:"]
         for number, name in enumerate(names, 1):
             current = " (current)" if name == self.store.last else ""
-            lines.append(f"{number}. @{name}: {self.mode_of(name)}, {self._ago(name)}{current}")
+            lines.append(f"{number}. @{name}: {self.mode_of(name)}, {self._ago(name)}{current}{self._in_terminal(name)}")
             saved = self._saved_turn(name)
             if saved and saved[0]:
                 lines.append(f'   "{cs.snippet(saved[0], 60)}"')

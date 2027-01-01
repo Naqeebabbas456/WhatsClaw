@@ -24,6 +24,7 @@ class SessionStore:
         data.setdefault("models", {})   # name -> model chosen with +model
         data.setdefault("efforts", {})  # name -> effort chosen with +effort
         data.setdefault("used", {})     # name -> when it was last used (seconds); older files have none
+        data.setdefault("pending", {})  # name -> {"id", "at"}: opened in a terminal, not yet known to have a conversation
         data.setdefault("media", {})    # name -> [{"id", "at"}]: WhatsApp files sent or received, so !delete can remove them
         return data
 
@@ -174,10 +175,29 @@ class SessionStore:
             data["media"].pop(name, None)
         self._save(data)
 
+    def pending(self, name):
+        """{"id", "at"} of a session opened in a terminal that nothing has confirmed yet, or None."""
+        return self._load()["pending"].get(name)
+
+    def pending_names(self):
+        return sorted(self._load()["pending"])
+
+    def set_pending(self, name, session_id):
+        """Remember the id of a session `whatsclaw start` just opened. It is not a session the chat can use yet (the
+        conversation may never be written); it only lets the next start find the conversation after a crash."""
+        data = self._load()
+        data["pending"][name] = {"id": session_id, "at": self.clock()}
+        self._save(data)
+
+    def clear_pending(self, name):
+        data = self._load()
+        if data["pending"].pop(name, None) is not None:
+            self._save(data)
+
     def forget(self, name):
         data = self._load()
         data["sessions"].pop(name, None)
-        for key in ("stream", "modes", "until", "return", "models", "efforts", "used", "media"):
+        for key in ("stream", "modes", "until", "return", "models", "efforts", "used", "media", "pending"):
             data[key].pop(name, None)
         if data["last"] == name:
             data["last"] = "main"

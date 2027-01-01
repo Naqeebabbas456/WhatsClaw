@@ -165,7 +165,8 @@ class DocsMatchTests(unittest.TestCase):
         for command in ("whatsclaw add", "whatsclaw run", "whatsclaw doctor", "whatsclaw list", "whatsclaw remove",
                         "whatsclaw --help", "whatsclaw allow-send", "whatsclaw disallow-send", "whatsclaw deps",
                         "whatsclaw allow-resume", "whatsclaw disallow-resume", "whatsclaw sessions delete",
-                        "whatsclaw start", "whatsclaw setup"):
+                        "whatsclaw start", "whatsclaw setup", "whatsclaw resume", "whatsclaw purge",
+                        "whatsclaw list --agents"):
             self.assertIn(command, readme)
 
 

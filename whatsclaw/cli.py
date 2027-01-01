@@ -62,7 +62,9 @@ def epilog(home):
         "  ask for changes and the edited file comes back to you in WhatsApp.",
         "Sessions: !resume lists them and !resume 2 switches. To carry on a Claude session from this computer\n"
         "  (!resume all, !resume ID), unlock it once yourself: whatsclaw allow-resume\n"
-        "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)",
+        "  whatsclaw start NAME  open the session @NAME in Claude Code here in the terminal (the chat carries on from it)\n"
+        "  whatsclaw resume NAME the same, for a session that already exists      whatsclaw list   see them all\n"
+        "  whatsclaw purge NAME  delete a session for good (here, Claude's saved copy and the files on WhatsApp)",
         chat_section(),
         _config_hint(home),
     ])
@@ -115,11 +117,18 @@ def build_parser(home=None):
     add.add_argument("--force", action="store_true", help="save the agent even if WhatsApp rejects the key")
     add.set_defaults(func=lambda args, home: manage.cmd_add(args, home))
 
-    ls = sub.add_parser("list", help="show your agents and whether each is running")
+    ls = sub.add_parser("list", formatter_class=raw, help="show your sessions and whether each is open or busy",
+                        description="Every session of every agent, newest first: its mode, model, when it was last used, and\n"
+                                    "whether it is idle, answering in the chat or open in a terminal. A session whose window closed\n"
+                                    "unexpectedly shows as 'not saved' until you open it again with whatsclaw resume NAME.\n"
+                                    "With --agents it shows your agents instead: account, backend, key and whether each is running.",
+                        epilog="Examples:\n  whatsclaw list\n  whatsclaw list --agent work\n  whatsclaw list --agents")
+    ls.add_argument("--agent", metavar="NAME", help="only this agent's sessions")
+    ls.add_argument("--agents", action="store_true", help="show the agents (account, backend, key, running) instead")
     ls.set_defaults(func=lambda args, home: manage.cmd_list(args, home))
 
     rm = sub.add_parser("remove", help="remove an agent (its key and data are kept unless you ask)")
-    rm.add_argument("name", help="the agent to remove (see 'whatsclaw list')")
+    rm.add_argument("name", help="the agent to remove (see 'whatsclaw list --agents')")
     rm.add_argument("--yes", action="store_true", help="don't ask before removing")
     rm.add_argument("--delete-key", action="store_true", help="also delete its saved key")
     rm.add_argument("--delete-data", action="store_true", help="also delete its sessions and files")
@@ -130,21 +139,30 @@ def build_parser(home=None):
     doc.add_argument("--online", action="store_true", help="also test each key against WhatsApp")
     doc.set_defaults(func=lambda args, home: manage.cmd_doctor(args, home))
 
+    delete_text = ("Delete one session: its WhatsClaw history and files, Claude's saved conversation (only\n"
+                   "when it started in WhatsClaw's own folder), and the files WhatsClaw put on WhatsApp.\n"
+                   "It refuses while the session is open in a terminal or answering in the chat.\n"
+                   "WhatsApp chat messages can't be deleted by an agent; delete them in the app.")
+
+    def delete_arguments(p):
+        p.add_argument("name", help="the session to delete (the name after @ in WhatsApp)")
+        p.add_argument("--agent", help="the agent that owns it (needed when you have several)")
+        p.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
+        p.add_argument("--yes", action="store_true", help="don't ask you to type the name first")
+        p.add_argument("--keep-whatsapp", action="store_true", help="leave the files on WhatsApp's side alone")
+        p.set_defaults(func=lambda args, home: manage.cmd_sessions_delete(args, home))
+
     ses = sub.add_parser("sessions", help="manage a session from the terminal (delete it for good)")
     ses_sub = ses.add_subparsers(dest="action", metavar="ACTION", required=True)
-    dele = ses_sub.add_parser("delete", formatter_class=raw,
-                              help="delete one session for good, here and on WhatsApp's side",
-                              description="Delete one session: its WhatsClaw history and files, Claude's saved conversation (only\n"
-                                          "when it started in WhatsClaw's own folder), and the files WhatsClaw put on WhatsApp.\n"
-                                          "WhatsApp chat messages can't be deleted by an agent; delete them in the app.",
-                              epilog="Examples:\n  whatsclaw sessions delete cv --dry-run\n  whatsclaw sessions delete cv\n"
-                                     "  whatsclaw sessions delete cv --agent work --yes")
-    dele.add_argument("name", help="the session to delete (the name after @ in WhatsApp)")
-    dele.add_argument("--agent", help="the agent that owns it (needed when you have several)")
-    dele.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
-    dele.add_argument("--yes", action="store_true", help="don't ask you to type the name first")
-    dele.add_argument("--keep-whatsapp", action="store_true", help="leave the files on WhatsApp's side alone")
-    dele.set_defaults(func=lambda args, home: manage.cmd_sessions_delete(args, home))
+    delete_arguments(ses_sub.add_parser(
+        "delete", formatter_class=raw, help="delete one session for good (the same as whatsclaw purge NAME)",
+        description=delete_text,
+        epilog="Examples:\n  whatsclaw sessions delete cv --dry-run\n  whatsclaw sessions delete cv\n"
+               "  whatsclaw sessions delete cv --agent work --yes"))
+    delete_arguments(sub.add_parser(
+        "purge", formatter_class=raw, help="delete one session for good, here and on WhatsApp's side",
+        description=delete_text,
+        epilog="Examples:\n  whatsclaw purge cv --dry-run\n  whatsclaw purge cv\n  whatsclaw purge cv --agent work --yes"))
 
     dep = sub.add_parser("deps", formatter_class=raw,
                          help="show the optional programs (LibreOffice, OCR) and how to install them here",
@@ -236,13 +254,35 @@ def build_parser(home=None):
                                     "computer. While it is open the chat answers that session with 'open in a terminal'. You must run\n"
                                     "it yourself in a terminal; an agent cannot.",
                         epilog="Examples:\n  whatsclaw start work\n  whatsclaw start work --mode plan\n"
-                               "  whatsclaw start work --token work-claude-2.token\n  whatsclaw start work --agent sales --model opus")
-    st.add_argument("name", metavar="NAME", help="the session name (letters, digits, - and _), as in @NAME in the chat")
+                               "  whatsclaw start work --token work-claude-2.token\n  whatsclaw start work --agent sales --model opus\n"
+                               "  whatsclaw start\n  whatsclaw start work cv notes")
+    st.add_argument("names", metavar="NAME", nargs="*",
+                    help="the session name (letters, digits, - and _), as in @NAME in the chat; leave it out to pick from a list, "
+                         "or give several to open each in its own tab or window")
     st.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
     st.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")
     st.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
     st.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
     st.set_defaults(func=lambda args, home: start.cmd_start(args, home))
+
+    rs = sub.add_parser("resume", formatter_class=raw,
+                        help="open a session that already exists in Claude Code here in the terminal",
+                        description="Open an existing session in Claude Code, in this terminal, and carry on where it left off. It never\n"
+                                    "creates one: an unknown name is an error (use whatsclaw start NAME to begin a new session). See what\n"
+                                    "exists with whatsclaw list. With --id it first links a Claude conversation that has no name yet, for\n"
+                                    "example after a window crashed, to NAME. You must run it yourself in a terminal; an agent cannot.",
+                        epilog="Examples:\n  whatsclaw resume work\n  whatsclaw resume work --mode plan\n"
+                               "  whatsclaw resume work --id 3f2a91c4\n  whatsclaw resume work --agent sales --model opus\n"
+                               "  whatsclaw resume\n  whatsclaw resume work cv notes")
+    rs.add_argument("names", metavar="NAME", nargs="*",
+                    help="the session name, as in @NAME in the chat; leave it out to pick from a list, "
+                         "or give several to open each in its own tab or window")
+    rs.add_argument("--id", metavar="ID", help="first link the Claude conversation with this id (8+ characters) to NAME")
+    rs.add_argument("--agent", metavar="NAME", help="the agent (needed only if you have more than one)")
+    rs.add_argument("--token", metavar="LABEL", help="sign in with this Claude token (see: whatsclaw claude-token list)")
+    rs.add_argument("--model", metavar="MODEL", help="the model: sonnet, opus, haiku, fable or a full claude-... name")
+    rs.add_argument("--mode", choices=tuple(start.MODES), help="Claude Code's own permission mode (default: it asks)")
+    rs.set_defaults(func=lambda args, home: start.cmd_resume(args, home))
 
     su = sub.add_parser("setup", formatter_class=raw,
                         help="see what WhatsClaw needs on this computer (Python, Claude, Codex, extras) and what is missing",

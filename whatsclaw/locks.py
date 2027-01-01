@@ -3,7 +3,7 @@
 WhatsApp allows one poller per key: a second one replaces the first (HTTP 409), and the two then
 knock each other off forever. Each running agent therefore holds an OS-level lock on a file in its
 data folder. The lock disappears by itself if the process dies, so there is never a stale lock to
-clean up. `whatsclaw list` uses the same lock to show which agents are running.
+clean up. `whatsclaw list --agents` uses the same lock to show which agents are running.
 """
 import os
 import time

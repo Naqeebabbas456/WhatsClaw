@@ -71,8 +71,9 @@ the switch off, a stranger holding your unlocked phone can't browse them.
 
 # Deleting a session
 
-`!delete NAME` in chat, or `whatsclaw sessions delete NAME` in a terminal, removes one session for good. It lists
-everything first and waits for your `yes` (in a terminal you type the session's name). It can't be undone.
+`!delete NAME` in chat, or `whatsclaw purge NAME` (also `whatsclaw sessions delete NAME`) in a terminal, removes one session
+for good. It lists everything first and waits for your `yes` (in a terminal you type the session's name). In a terminal it also
+refuses while the session is open in a terminal or answering in the chat. It can't be undone.
 
 | What | Removed? |
 |---|---|
